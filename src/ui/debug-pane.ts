@@ -17,6 +17,8 @@ const tuningControls: Record<string, NumericControl> = {
   range: ['飞行距离 / 范围', 1, 640], speed: ['速度', 1, 960], mpGain: ['回魔', 0, 60],
   staminaCost: ['耗精', 0, 100], postureDamage: ['削架势', 0, 100], mpScale: ['施法耗魔倍率', 0, 1, 0.01],
   perfectStart: ['精准窗起点', 0, 89], perfectFrames: ['精准窗·帧', 0, 90],
+  meleeAngleDegrees: ['近战迎击角度', 10, 360], protectionFrames: ['弹反成功保护·帧', 0, 36],
+  projectilePostureDamage: ['飞弹弹反削架势', 0, 100],
   failureCost: ['失败耗精', 0, 100], staminaGain: ['成功回精', 0, 100],
   reflectionDamage: ['反弹伤害', 0, 100], reflectionPosture: ['反弹削架势', 0, 100],
   reflectionRange: ['反弹射程', 1, 720], reflectionSpeed: ['反弹速度', 1, 960],
@@ -42,6 +44,7 @@ const tuningControls: Record<string, NumericControl> = {
   leadRatio: ['星屑预判比例', 0, 1, 0.05],
   parriedFrames: ['被弹硬直·帧', 1, 180], vulnerableFrames: ['倒地易伤·帧', 1, 360], vulnerability: ['易伤倍率', 1, 3, 0.05],
   maxPosture: ['架势上限', 1, 300], shots: ['发射次数', 1, 8], intervalFrames: ['连射间隔·帧', 1, 90],
+  postureRegenDelayFrames: ['回架势延迟·帧', 0, 600], postureRegenPerSecond: ['每秒回架势', 0, 80, 0.5],
   knockbackFrames: ['击退持续·帧', 1, 36], shakeFrames: ['震屏持续·帧', 0, 60], flashFrames: ['高光持续·帧', 0, 60],
   noticeFrames: ['文字提示·帧', 1, 180], hitstopFrames: ['顿帧·帧', 0, 30], knockbackDistance: ['击退距离', 0, 60], shakePixels: ['震屏强度', 0, 12],
 }

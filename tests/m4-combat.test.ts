@@ -38,8 +38,8 @@ test.each([false, true])('雷鸣异化=%s，实测电击、削架势与弹反失
   const hit = duel('thunder', mutated, 'staff')
   hit.windup('arc')
   hit.tick({ parry: true })
-  expect(hit.enemy.hp).toBe(mutated ? 274 : 287)
-  expect(hit.enemy.posture).toBe(mutated ? 14 : 31)
+  expect(hit.enemy.hp).toBe(hit.config.enemy.maxHp - (mutated ? 26 : 13))
+  expect(hit.enemy.posture).toBe(hit.config.enemy.maxPosture - (mutated ? 86 : 69))
   expect(hit.player.hp).toBe(100)
   expect(hit.player.stamina).toBe(100)
 
@@ -58,11 +58,11 @@ test.each([false, true])('残影异化=%s，精准闪避后的实际延迟伤害
   expect(player.stamina).toBe(mutated ? 70 : 78)
   config.debug.enemyPaused = true
   tick({}, 24)
-  expect(enemy.hp).toBe(300)
+  expect(enemy.hp).toBe(config.enemy.maxHp)
   tick()
-  expect(enemy.hp).toBe(mutated ? 278 : 283)
+  expect(enemy.hp).toBe(config.enemy.maxHp - (mutated ? 22 : 17))
   tick({}, 21)
-  expect(enemy.hp).toBe(mutated ? 256 : 283)
+  expect(enemy.hp).toBe(config.enemy.maxHp - (mutated ? 44 : 17))
 })
 
 test.each([false, true])('猩红异化=%s，近战回血、血瓶代价和侵蚀后的血上限', (mutated) => {
@@ -81,7 +81,7 @@ test.each([false, true])('猩红异化=%s，近战回血、血瓶代价和侵蚀
   staff.player.hp = 44
   staff.tick({ attackPressed: true, attackReleased: true })
   staff.tick({}, 30)
-  expect(staff.enemy.hp).toBe(291)
+  expect(staff.enemy.hp).toBe(staff.config.enemy.maxHp - 9)
   expect(staff.player.hp).toBe(44)
 })
 
@@ -105,14 +105,14 @@ test.each([false, true])('聚魔异化=%s，实测武器回魔、施法耗魔、
 })
 
 test.each([false, true])('回响异化=%s，爆炸真的伤害且施法期间更晚恢复行动', (mutated) => {
-  const { tick, player, enemy } = duel('echo', mutated)
+  const { tick, player, enemy, config } = duel('echo', mutated)
   player.instantFrames = 30
   tick({ magic: true })
   tick({}, 26)
   expect(player.action?.kind).toBe(mutated ? 'magic' : undefined)
-  expect(enemy.hp).toBe(281)
+  expect(enemy.hp).toBe(config.enemy.maxHp - 19)
   tick({}, 7)
-  expect(enemy.hp).toBe(mutated ? 249 : 263)
+  expect(enemy.hp).toBe(config.enemy.maxHp - (mutated ? 51 : 37))
   tick({}, 8)
   expect(player.action).toBeNull()
 })
@@ -124,17 +124,17 @@ test.each([false, true])('碎甲异化=%s，蓄力的额外削架势和出招耗
   tick({ attackReleased: true })
   expect(player.stamina).toBe(mutated ? 58 : 70)
   tick({}, 15)
-  expect(enemy.posture).toBe(mutated ? 12 : 36)
+  expect(enemy.posture).toBe(config.enemy.maxPosture - (mutated ? 88 : 64))
 })
 
 test('恰好半血留在一阶段，实际命中跌破半血才切换且清除旧招', () => {
   const { state, enemy, player, tick, tap, windup, config } = duel()
-  enemy.hp = 150
+  enemy.hp = 300
   tick()
   expect(enemy.stage).toBe(1)
   windup('chant', 8)
   tap()
-  expect(enemy.hp).toBe(132)
+  expect(enemy.hp).toBe(282)
   expect(enemy.stage).toBe(2)
   expect(enemy.action.phase).toBe('transition')
   tick({}, config.enemy.phaseTwo.transitionFrames)
@@ -163,7 +163,7 @@ test('F1 跳转与自然转阶段共享规则，并清除在途星屑', () => {
   tick()
   expect(state.projectiles.some(({ kind }) => kind === 'boss')).toBe(true)
   jumpToBossPhaseTwo(state, config)
-  expect(enemy).toMatchObject({ hp: 149, stage: 2, action: { phase: 'transition', elapsed: 0 } })
+  expect(enemy).toMatchObject({ hp: 299, stage: 2, action: { phase: 'transition', elapsed: 0 } })
   expect(state.projectiles).toHaveLength(0)
   tick({}, 3)
   jumpToBossPhaseTwo(state, config)
@@ -184,7 +184,7 @@ test.each(['arc', 'dash'] as const)('二阶段 %s 的残影有独立延迟，命
   tick({}, 27)
   expect(player.hp).toBe(hp)
   tick()
-  expect(player.hp).toBe(hp - 14)
+  expect(player.hp).toBe(hp - 12)
   expect(state.threats).toHaveLength(0)
 })
 
@@ -196,20 +196,20 @@ test('闪避能穿过绯红残影，屏障无法弹反它', () => {
     tick({}, config.enemy.moves.arc.activeFrames + 25)
     tick(dodge ? { dodge: true } : { parry: true })
     tick({}, 3)
-    expect(player.hp).toBe(dodge ? 78 : 64)
+    expect(player.hp).toBe(dodge ? 82 : 70)
   }
 })
 
-test('二阶段星屑连射接绯红延迟重击，完美弹反能拆掉冷蓝起手', () => {
+test('二阶段星屑三连后接绯红延迟重击，弹反其中一发也保留连击', () => {
   const { enemy, player, tick, windup, enterPhaseTwo } = duel(undefined, false, 'staff')
   enterPhaseTwo()
   windup('volley')
-  tick({}, 24)
+  tick({}, 40)
   expect(enemy.action).toMatchObject({ phase: 'windup', move: 'cleave', combo: true, elapsed: 0 })
   tick({}, 47)
-  expect(player.hp).toBe(40)
+  expect(player.hp).toBe(58)
   tick({ parry: true })
-  expect(player.hp).toBe(1)
+  expect(player.hp).toBe(26)
   expect(enemy.action).toMatchObject({ phase: 'impact', move: 'cleave' })
 
   const defense = duel(undefined, false, 'staff')
@@ -217,9 +217,13 @@ test('二阶段星屑连射接绯红延迟重击，完美弹反能拆掉冷蓝�
   defense.windup('volley')
   defense.tick({}, 3)
   defense.tick({ parry: true })
-  defense.tick({}, 20)
+  defense.tick({}, 2)
   expect(defense.player.hp).toBe(100)
-  expect(defense.enemy.action.phase).toBe('parried')
+  expect(defense.enemy.action).toMatchObject({ phase: 'impact', move: 'volley' })
+  defense.tick({}, 34)
+  expect(defense.enemy.action).toMatchObject({ phase: 'windup', move: 'cleave', combo: true, elapsed: 0 })
+  defense.tick({}, 7)
+  expect(defense.player.hp).toBe(72)
 })
 
 test('禁忌咏唱只生成一片侵蚀地面，定期伤害范围内玩家，出圈和到期停止伤害', () => {
@@ -228,16 +232,16 @@ test('禁忌咏唱只生成一片侵蚀地面，定期伤害范围内玩家，�
   windup('chant')
   tick()
   const inside = player.position
-  expect(player.hp).toBe(58)
+  expect(player.hp).toBe(68)
   expect(state.threats).toMatchObject([{ kind: 'zone', remaining: 210 }])
   tick({}, 36)
-  expect(player.hp).toBe(51)
+  expect(player.hp).toBe(62)
   player.position = { ...inside, x: inside.x - 180 }
   tick({}, 36)
-  expect(player.hp).toBe(51)
+  expect(player.hp).toBe(62)
   player.position = inside
   tick({}, 36)
-  expect(player.hp).toBe(44)
+  expect(player.hp).toBe(56)
   player.position = { ...inside, x: inside.x - 180 }
   config.enemy.idleFrames = 180
   config.enemy.pressureIdleFrames = 180
@@ -246,8 +250,8 @@ test('禁忌咏唱只生成一片侵蚀地面，定期伤害范围内玩家，�
 })
 
 test.each([
-  [0, 'arc', 4], [0, 'dash', 4], [0, 'volley', 4], [0, 'cleave', 2], [0, 'chant', 2],
-  [12, 'arc', 2], [12, 'dash', 2], [12, 'volley', 2],
+  [0, 'arc', 5], [0, 'dash', 5], [0, 'volley', 7], [0, 'cleave', 3], [0, 'chant', 3],
+  [12, 'arc', 2], [12, 'dash', 2], [12, 'volley', 3], [12, 'cleave', 1], [12, 'chant', 1],
 ] as const)('%i 层死痕能吃下 %s 的 %i 次命中后仍存活', (marks, move, survivable) => {
   const { state, config, player, tick, windup } = duel(undefined, false, 'sword', marks)
   config.enemy.moves.volley.shots = 1

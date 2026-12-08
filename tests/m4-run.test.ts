@@ -26,7 +26,7 @@ test('连续 12 次轮回按初始生命线性扣除上限，并放大全部伤�
     expect(run.combat.deathMarks).toBe(deaths)
     expect(run.combat.player.hp).toBe(100 - deaths * 4)
     damageBoss(run.combat, 20, config)
-    expect(run.combat.enemy.hp).toBeCloseTo(280 - deaths)
+    expect(run.combat.enemy.hp).toBeCloseTo(config.enemy.maxHp - 20 - deaths)
     if (deaths === 12) break
     defeat(run)
     const choices = offers(run)
@@ -70,7 +70,7 @@ test('放弃蜕变可单独换武器和魔法，并按当前上限恢复全部�
   expect(run.evolve(changed, null)).toBe(true)
   expect(run.combat.build).toEqual({ ...changed, engravings: ['thunder'] })
   expect(run.combat.player).toMatchObject({ hp: 96, stamina: 100, mp: 60, potions: 2 })
-  expect(run.combat.enemy).toMatchObject({ hp: 300, stage: 1 })
+  expect(run.combat.enemy).toMatchObject({ hp: 600, stage: 1 })
 })
 
 test('第 13 死只能结算后重置，从第 0 死重新选配', () => {

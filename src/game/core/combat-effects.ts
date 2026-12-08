@@ -15,13 +15,13 @@ export function notice(state: CombatState, config: GameConfig, text: string): vo
   state.notice = { text, frames: config.feedback.noticeFrames }
 }
 
-export function impact(state: CombatState, config: GameConfig, kind: keyof GameConfig['impact'], target: CombatEvent['target']): void {
+export function impact(state: CombatState, config: GameConfig, kind: keyof GameConfig['impact'], target: CombatEvent['target'], applyKnockback = true): void {
   const params = config.impact[kind]
   const body = state[target]
   const source = target === 'player' ? state.enemy : state.player
   state.hitstop = Math.max(state.hitstop, params.hitstopFrames)
   state.events.push({ kind, target, position: body.position })
-  if (params.knockbackDistance > 0) {
+  if (applyKnockback && params.knockbackDistance > 0) {
     const away = direction(angleTo(source.position, body.position, 0))
     const frames = config.feedback.knockbackFrames
     const step = params.knockbackDistance / frames
@@ -40,9 +40,10 @@ export function damageBoss(state: CombatState, amount: number, config: GameConfi
 
 export function damagePosture(state: CombatState, amount: number, config: GameConfig): void {
   const { enemy } = state
-  if (enemy.action.phase === 'vulnerable' || enemy.action.phase === 'transition') return
+  if (amount <= 0 || enemy.hp === 0 || enemy.action.phase === 'vulnerable' || enemy.action.phase === 'transition') return
   enemy.posture = Math.max(0, enemy.posture - amount)
-  if (enemy.posture === 0 && enemy.hp > 0) {
+  enemy.postureRegenDelay = config.enemy.postureRegenDelayFrames
+  if (enemy.posture === 0) {
     enemy.action = { phase: 'vulnerable', elapsed: 0 }
     notice(state, config, '架势崩溃，首领倒地易伤')
   }

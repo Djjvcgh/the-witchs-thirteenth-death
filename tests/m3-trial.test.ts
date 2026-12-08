@@ -50,9 +50,9 @@ function trialInput(state: CombatState, config: ReturnType<typeof createConfig>)
     }
   }
 
-  const ready = !player.action
+  const ready = !player.action || (player.action.kind === 'parry' && player.action.resolved)
   if (ready || canCancelAttack(player.action, config)) {
-    if (canParry && danger <= 5 && (staff || danger >= 3)) return { ...input, parry: true }
+    if (canParry && danger <= 5) return { ...input, parry: true }
     if (danger >= 3 && danger <= 5 && player.stamina >= config.dodge.staminaCost) {
       return { ...input, move: { x: -motion.y, y: motion.x }, dodge: true }
     }
@@ -69,9 +69,9 @@ function trialInput(state: CombatState, config: ReturnType<typeof createConfig>)
   return input
 }
 
-function runTrial(build: Build, seed: number) {
+function runTrial(build: Build, seed: number, marks = 0) {
   const config = createConfig()
-  const state = createCombat(config, build, seed)
+  const state = createCombat(config, build, seed, marks)
   const events = new Set<string>()
   let frames = 0
   for (; frames < TICK_HZ * 90 && state.enemy.hp > 0 && state.player.hp > 0; frames++) {
@@ -79,7 +79,7 @@ function runTrial(build: Build, seed: number) {
     stepCombat(state, input, config)
     for (const event of state.events) events.add(event.kind)
   }
-  expect(state.enemy.hp).toBe(0)
+  expect(state.enemy.hp, `${build.weapon} / ${marks} 死痕，已战斗 ${(frames / TICK_HZ).toFixed(1)} 秒，玩家剩余 ${state.player.hp} 血`).toBe(0)
   expect(state.enemy.stage).toBe(2)
   expect(state.player.hp).toBeGreaterThan(0)
   expect(events).toContain('attack')
@@ -87,13 +87,33 @@ function runTrial(build: Build, seed: number) {
   return { events, frames }
 }
 
-test.each([11, 1234, 2026])('选招种子 %i 下双武器均可通关，魔剑近战构筑更快', (seed) => {
-  const sword = runTrial({ weapon: 'sword', spell: 'fire', engravings: ['crimson'] }, seed)
-  const staff = runTrial({ weapon: 'staff', spell: 'lightning', engravings: ['thunder'] }, seed)
+const swordBuild = { weapon: 'sword', spell: 'fire', engravings: ['crimson'] } satisfies Build
+const staffBuild = { weapon: 'staff', spell: 'lightning', engravings: ['thunder'] } satisfies Build
+
+test.each([11, 1234, 2026])('600 血 / 160 架势下选招种子 %i 的双武器均可拆招通关，魔剑构筑更快', (seed) => {
+  const sword = runTrial(swordBuild, seed)
+  const staff = runTrial(staffBuild, seed)
   expect(sword.events).toContain('fireBurst')
   expect(staff.events).toContain('lightningStrike')
-  expect(staff.events).toContain('reflection')
   expect(sword.frames).toBeLessThan(staff.frames)
+})
+
+test.each([swordBuild, staffBuild])('12 层死痕的 $weapon 构筑仍可拆招通关', (build) => {
+  runTrial(build, 11, 12)
+})
+
+test.each([11, 1234, 2026])('选招种子 %i 下，魔剑贴脸连打换血无法秒掉 Boss', (seed) => {
+  const config = createConfig()
+  const state = createCombat(config, swordBuild, seed)
+  const { player, enemy } = state
+  for (let frame = 0; frame < TICK_HZ * 20 && player.hp > 0 && enemy.hp > 0; frame++) {
+    const move = { x: enemy.position.x - player.position.x, y: enemy.position.y - player.position.y }
+    const attack = state.hitstop === 0 && !player.action
+    stepCombat(state, { move, aim: enemy.position, attackPressed: attack, attackReleased: attack }, config)
+  }
+  expect(player.hp, `首领剩余 ${enemy.hp} 生命`).toBe(0)
+  expect(enemy.hp).toBeGreaterThan(0)
+  expect(enemy.hp).toBeLessThan(600)
 })
 
 test('法杖持续后撤并连发普攻时会受到远距压制', () => {

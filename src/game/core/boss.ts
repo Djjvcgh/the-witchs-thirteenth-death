@@ -48,6 +48,18 @@ export function phaseTwoThreshold(config: GameConfig): number {
   return config.enemy.maxHp * config.enemy.phaseTwo.thresholdPercent / 100
 }
 
+export function recoverBossPosture(
+  enemy: { action: BossAction; posture: number; postureRegenDelay: number }, config: GameConfig,
+): void {
+  const { maxPosture, postureRegenPerSecond } = config.enemy
+  if (enemy.action.phase === 'vulnerable' || enemy.action.phase === 'transition' || enemy.posture >= maxPosture) return
+  if (enemy.postureRegenDelay > 0) {
+    enemy.postureRegenDelay--
+    return
+  }
+  enemy.posture = Math.min(maxPosture, enemy.posture + postureRegenPerSecond * STEP_SECONDS)
+}
+
 export function threatArea(threat: BossThreat, config: GameConfig): Circle | Sector {
   const { radius } = config.enemy.phaseTwo[threat.kind]
   return threat.kind === 'zone' ? { center: threat.position, radius }

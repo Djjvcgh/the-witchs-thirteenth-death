@@ -3,7 +3,7 @@ import type { SpellId } from '../config/arsenal'
 import { bossMoves, phaseTwoAttacks } from '../config/boss'
 import type { BossMove } from '../config/boss'
 import type { GameConfig } from '../config/combat'
-import { bossArea, phaseTwoThreshold, stepBoss, threatArea } from './boss'
+import { bossArea, phaseTwoThreshold, recoverBossPosture, stepBoss, threatArea } from './boss'
 import type { BossAction, BossThreat } from './boss'
 import { defaultBuild, engravingTuning, normalizeBuild, spellCost } from './build'
 import type { Build } from './build'
@@ -11,7 +11,7 @@ import { damageBoss, damagePosture, defenseSynergy, effect, impact, notice, spel
 import type { DelayedEffect, SynergyEffect } from './combat-effects'
 import { clampDeathMarks, deathMarkStats } from './death-marks'
 import { STEP_SECONDS } from './fixed-step'
-import { angleTo, circlesOverlap, clamp, direction, distanceSquared, sectorOverlapsCircle } from './geometry'
+import { angleTo, circlesOverlap, clamp, direction, distanceSquared, halfAngle, sectorOverlapsCircle } from './geometry'
 import type { Circle, Sector, Vec2 } from './geometry'
 import { actionTiming, canCancelAttack, dodgeInvulnerable, perfectDodge, perfectParry, phaseFrames } from './player-action'
 import type { PlayerAction } from './player-action'
@@ -44,6 +44,7 @@ interface Player extends Body {
   mp: number
   potions: number
   instantFrames: number
+  parryProtectionFrames: number
   regenDelay: number
   action: PlayerAction | null
   queued: QueuedAction | null
@@ -59,7 +60,10 @@ export interface CombatEvent {
 
 export interface CombatState {
   player: Player
-  enemy: Body & { hp: number; posture: number; action: BossAction; stage: 1 | 2; rng: number; mark: { spell: SpellId; remaining: number } | null }
+  enemy: Body & {
+    hp: number; posture: number; postureRegenDelay: number; action: BossAction
+    stage: 1 | 2; rng: number; mark: { spell: SpellId; remaining: number } | null
+  }
   build: Build
   deathMarks: number
   projectiles: Projectile[]
@@ -93,6 +97,7 @@ export function createCombat(config: GameConfig, build = defaultBuild, seed = 11
       mp: config.player.maxMp,
       potions: config.potion.charges,
       instantFrames: 0,
+      parryProtectionFrames: 0,
       regenDelay: 0,
       action: null,
       queued: null,
@@ -102,6 +107,7 @@ export function createCombat(config: GameConfig, build = defaultBuild, seed = 11
       impulse: null,
       hp: config.enemy.maxHp,
       posture: config.enemy.maxPosture,
+      postureRegenDelay: 0,
       action: { phase: 'idle', elapsed: 0 },
       stage: 1,
       rng: seed,
@@ -263,7 +269,9 @@ function startQueuedAction(state: CombatState, input: CombatInput, config: GameC
   if (!queued) return
   const { kind } = queued
   const defensive = kind === 'dodge' || kind === 'parry'
-  if (player.action && !(defensive && canCancelAttack(player.action, config))) {
+  const action = player.action
+  const cancelParry = action?.kind === 'parry' && action.resolved && kind !== 'potion'
+  if (action && !cancelParry && !(defensive && canCancelAttack(action, config))) {
     if (--queued.frames <= 0) player.queued = null
     return
   }
@@ -377,15 +385,21 @@ function receiveAttack(state: CombatState, config: GameConfig, move: BossMove | 
 
   if (attack.signal === 'blue' && action?.kind === 'parry' && !action.resolved && perfectParry(action, config)) {
     const tuning = config.weapons[action.weapon].parry
-    const area = playerSector(player, tuning, action.facing)
-    if (sectorOverlapsCircle(area, { center: source, radius: shot?.radius ?? config.enemy.radius })) {
+    const incoming = angleTo(player.position, source, action.facing)
+    const canParry = shot
+      ? sectorOverlapsCircle(playerSector(player, tuning, action.facing), { center: source, radius: shot.radius })
+      : Math.cos(incoming - action.facing) >= Math.cos(halfAngle(tuning.meleeAngleDegrees))
+    if (canParry) {
       action.resolved = true
+      action.phase = 'recovery'
+      action.frame = 0
+      player.parryProtectionFrames = tuning.protectionFrames
       player.stamina = Math.min(config.player.maxStamina, player.stamina + tuning.staminaGain)
       const gain = Math.max(spellCost(state.build.weapon, config, state.build), spellCost(action.weapon, config, state.build), tuning.mpGain, config.dodge.mpGain + 1)
       player.mp = Math.min(config.player.maxMp, player.mp + gain)
       player.instantFrames = config.magic.instantFrames
-      if (enemy.action.phase !== 'vulnerable') enemy.action = { phase: 'parried', elapsed: 0 }
-      impact(state, config, 'parry', 'enemy')
+      if (!shot && enemy.action.phase !== 'vulnerable') enemy.action = { phase: 'parried', elapsed: 0 }
+      impact(state, config, 'parry', 'enemy', !shot)
       if (shot && action.weapon === 'staff') {
         const staff = config.weapons.staff.parry
         const origin = source
@@ -395,7 +409,8 @@ function receiveAttack(state: CombatState, config: GameConfig, move: BossMove | 
         }, { kind: 'reflected', postureDamage: staff.reflectionPosture }))
       }
       const extraPosture = defenseSynergy(state, config, 'parry')
-      damagePosture(state, tuning.postureDamage + extraPosture, config)
+      const posture = shot ? tuning.projectilePostureDamage : tuning.postureDamage
+      damagePosture(state, posture + extraPosture, config)
       return
     }
   }
@@ -406,7 +421,7 @@ function receiveAttack(state: CombatState, config: GameConfig, move: BossMove | 
 
 function hurtPlayer(state: CombatState, config: GameConfig, damage: number, attackName: string): void {
   const { player } = state
-  if (config.debug.invincible || damage === 0) return
+  if (config.debug.invincible || player.parryProtectionFrames > 0 || damage === 0) return
   player.hp = Math.max(0, player.hp - damage)
   impact(state, config, 'received', 'player')
   if (player.action?.kind === 'potion' && player.action.phase === 'windup') {
@@ -500,6 +515,7 @@ function endCombat(state: CombatState): void {
   state.player.action = null
   state.player.queued = null
   state.player.instantFrames = 0
+  state.player.parryProtectionFrames = 0
   state.hitstop = 0
   state.projectiles.length = 0
   state.delayed.length = 0
@@ -539,6 +555,7 @@ export function stepCombat(state: CombatState, input: CombatInput, config: GameC
 
   if (player.instantFrames > 0) player.instantFrames--
   if (enemy.mark && --enemy.mark.remaining <= 0) enemy.mark = null
+  recoverBossPosture(enemy, config)
   const enemyAction = enemy.action
   tickDelayedEffects(state, config)
   enterBossPhaseTwo(state, config)
@@ -560,4 +577,5 @@ export function stepCombat(state: CombatState, input: CombatInput, config: GameC
   if (player.hp === 0 || enemy.hp === 0) return endCombat(state)
   enterBossPhaseTwo(state, config)
   if (player.action) player.action.frame++
+  if (player.parryProtectionFrames > 0) player.parryProtectionFrames--
 }

@@ -114,10 +114,10 @@ describe('元素印记', () => {
     chilled.enemy.position = { x: 263, y: 180 }
     chilled.tap()
     expect(chilled.enemy.mark?.spell).toBe('frost')
-    expect(chilled.enemy.posture).toBe(100)
+    expect(chilled.enemy.posture).toBe(chilled.config.enemy.maxPosture)
     chilled.charge()
     expect(chilled.enemy.mark).toBeNull()
-    expect(chilled.enemy.posture).toBe(24)
+    expect(chilled.enemy.posture).toBe(chilled.config.enemy.maxPosture - 76)
     expect(chilled.events).toContain('frostShatter')
   })
 
@@ -144,14 +144,14 @@ describe('基础灵魂刻印与选配', () => {
   })
 
   test('雷鸣与雷电落雷同一弹反独立结算，额外削架势', () => {
-    const { enemy, events, cast, incoming, tick } = trial({ spell: 'lightning', engravings: ['thunder'] })
+    const { config, enemy, events, cast, incoming, tick } = trial({ spell: 'lightning', engravings: ['thunder'] })
     cast()
     incoming('arc', 3)
     tick(1, { parry: true })
     tick(2)
     expect(events).toEqual(expect.arrayContaining(['thunder', 'lightningStrike']))
     expect(enemy.hp).toBe(128)
-    expect(enemy.posture).toBe(31)
+    expect(enemy.posture).toBe(config.enemy.maxPosture - 69)
   })
 
   test('残影在精准闪避后延迟追击', () => {
@@ -190,13 +190,12 @@ describe('基础灵魂刻印与选配', () => {
   })
 
   test('碎甲只在蓄力时额外破架势，能与冰霜粉碎同次命中叠加', () => {
-    const { enemy, cast, tap, charge } = trial({ spell: 'frost', engravings: ['sunder'] })
+    const { config, enemy, cast, tap, charge } = trial({ spell: 'frost', engravings: ['sunder'] })
     cast()
     tap()
-    expect(enemy.posture).toBe(100)
+    expect(enemy.posture).toBe(config.enemy.maxPosture)
     charge()
-    expect(enemy.posture).toBe(0)
-    expect(enemy.action.phase).toBe('vulnerable')
+    expect(enemy.posture).toBe(config.enemy.maxPosture - 100)
   })
 })
 
@@ -229,7 +228,7 @@ describe('法杖与首领压制', () => {
     tick(1, { attackReleased: true })
     tick(config.weapons.staff.charge.windupFrames + 13)
     expect(enemy.hp).toBe(158)
-    expect(enemy.posture).toBe(78)
+    expect(enemy.posture).toBe(config.enemy.maxPosture - 22)
     expect(player.stamina).toBe(68)
     expect(state.projectiles.find((shot) => shot.kind === 'weapon')?.position.x).toBeGreaterThan(enemy.position.x)
     finish()
@@ -237,7 +236,7 @@ describe('法杖与首领压制', () => {
   })
 
   test('法杖低耗魔，完美屏障同帧生效并将星屑独立反弹伤害、削架势', () => {
-    const { config, state, player, enemy, events, cast, incoming, tick } = trial({ weapon: 'staff' }, 75)
+    const { config, state, player, enemy, events, cast, incoming, tick } = trial({ weapon: 'staff' }, 74)
     cast()
     expect(player.mp).toBe(46)
     expect(spellCost('sword', config)).toBe(20)
@@ -246,17 +245,17 @@ describe('法杖与首领压制', () => {
     config.weapons.staff.parry.mpGain = 3
     config.enemy.moveSpeed = 0
     incoming('volley', 1)
-    tick(10)
+    tick(11)
     expect(player.hp).toBe(100)
     tick(1, { parry: true })
     expect(player.hp).toBe(100)
     expect(player.mp).toBe(35)
-    expect(enemy.posture).toBe(60)
-    expect(enemy.action.phase).toBe('parried')
+    expect(enemy.posture).toBe(config.enemy.maxPosture - 22)
+    expect(enemy.action).toMatchObject({ phase: 'impact', move: 'volley' })
     expect(state.projectiles.some((shot) => shot.kind === 'reflected')).toBe(true)
     tick(18)
     expect(enemy.hp).toBe(137)
-    expect(enemy.posture).toBe(43)
+    expect(enemy.posture).toBe(config.enemy.maxPosture - 24)
     expect(events).toContain('reflection')
   })
 
@@ -305,11 +304,12 @@ describe('法杖与首领压制', () => {
     incoming('volley', 1)
     tick()
     expect(state.projectiles[0].facing).toBe(Math.PI)
-    tick(11, { move: { x: 0, y: 1 } })
+    tick(19, { move: { x: 0, y: 1 } })
     const followUp = state.projectiles[1]
     expect(followUp.kind).toBe('boss')
     const crossingY = enemy.position.y + (player.position.x - enemy.position.x) * Math.tan(followUp.facing)
-    expect(crossingY).toBeGreaterThan(player.position.y + 25)
+    expect(crossingY - player.position.y).toBeGreaterThan(15)
+    expect(crossingY - player.position.y).toBeLessThan(22)
   })
 
   test('星屑连射按间隔发射三枚，迟暮与咏唱不能被弹反', () => {
@@ -318,17 +318,17 @@ describe('法杖与首领压制', () => {
     ranged.incoming('volley', 1)
     ranged.tick()
     expect(ranged.state.projectiles).toHaveLength(1)
-    ranged.tick(10)
+    ranged.tick(18)
     expect(ranged.state.projectiles).toHaveLength(1)
     ranged.tick()
     expect(ranged.state.projectiles).toHaveLength(2)
-    ranged.tick(11)
+    ranged.tick(19)
     expect(ranged.state.projectiles).toHaveLength(3)
     for (const move of ['cleave', 'chant'] as const) {
       const fight = trial({ weapon: 'staff' })
       fight.incoming(move, 1)
       fight.tick(1, { parry: true })
-      expect(fight.player.hp).toBe(move === 'cleave' ? 61 : 58)
+      expect(fight.player.hp).toBe(68)
       expect(fight.enemy.action.phase).toBe('impact')
     }
   })

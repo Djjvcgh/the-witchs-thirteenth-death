@@ -3,6 +3,7 @@ import { createConfig } from '../src/game/config/combat'
 import type { BossMove } from '../src/game/config/boss'
 import { arenaSize, createCombat, stepCombat } from '../src/game/core/combat'
 import type { CombatInput } from '../src/game/core/combat'
+import { damagePosture } from '../src/game/core/combat-effects'
 
 function practice(withImpacts = false) {
   const config = createConfig()
@@ -79,7 +80,7 @@ describe('动作响应与取消', () => {
     expect(player.stamina).toBe(70)
     tick({}, config.weapons.sword.charge.windupFrames)
     expect(enemy.hp).toBe(144)
-    expect(enemy.posture).toBe(60)
+    expect(enemy.posture).toBe(config.enemy.maxPosture - 40)
   })
 
   test('长按阈值前一帧松手，已走完前摇的普攻同帧命中', () => {
@@ -134,10 +135,10 @@ describe('精准闪避与完美弹反', () => {
     expect(player.hp).toBe(100)
     expect(player.mp).toBe(8)
     expect(player.instantFrames).toBe(config.magic.instantFrames)
-    expect(enemy.posture).toBe(100)
+    expect(enemy.posture).toBe(config.enemy.maxPosture)
   })
 
-  test.each([[1, 58], [2, 100], [12, 58]])('绯红命中在闪避第 %i 帧时按无敌边界结算', (frames, hp) => {
+  test.each([[1, 68], [2, 100], [12, 68]])('绯红命中在闪避第 %i 帧时按无敌边界结算', (frames, hp) => {
     const { player, tick, incoming } = practice()
     player.mp = 0
     incoming('chant', frames)
@@ -173,7 +174,7 @@ describe('精准闪避与完美弹反', () => {
     expect(player.mp).toBe(37)
     expect(player.stamina).toBe(82)
     expect(player.instantFrames).toBe(150)
-    expect(enemy.posture).toBe(60)
+    expect(enemy.posture).toBe(config.enemy.maxPosture - 40)
     expect(enemy.action.phase).toBe('parried')
     untilFree()
     expect(player.stamina).toBe(82)
@@ -183,18 +184,18 @@ describe('精准闪避与完美弹反', () => {
   })
 
   test.each([
-    { move: 'arc', frames: 1, facingEnemy: true, hp: 78 },
-    { move: 'arc', frames: 3, facingEnemy: false, hp: 78 },
-    { move: 'chant', frames: 3, facingEnemy: true, hp: 58 },
+    { move: 'arc', frames: 11, facingEnemy: true, hp: 82 },
+    { move: 'arc', frames: 3, facingEnemy: false, hp: 82 },
+    { move: 'chant', frames: 3, facingEnemy: true, hp: 68 },
   ] as const)('$move 弹反错时、错向或招式不可弹反时承伤并只扣一次精力', ({ move, frames, facingEnemy, hp }) => {
-    const { player, enemy, tick, incoming, untilFree } = practice()
+    const { player, enemy, config, tick, incoming, untilFree } = practice()
     incoming(move, frames)
     tick({ parry: true, aim: facingEnemy ? enemy.position : { x: 0, y: player.position.y } })
     untilFree()
     expect(player.hp).toBe(hp)
     expect(player.stamina).toBe(82)
     expect(player.instantFrames).toBe(0)
-    expect(enemy.posture).toBe(100)
+    expect(enemy.posture).toBe(config.enemy.maxPosture)
   })
 })
 
@@ -262,35 +263,36 @@ describe('施法、易伤与血瓶', () => {
   })
 
   test('架势归零打断前兆，易伤放大斩击与魔法，倒地结束回满架势', () => {
-    const { enemy, config, tick, charge, tap, untilFree } = practice()
+    const { state, enemy, config, tick, charge, tap, untilFree } = practice()
     config.debug.enemyPaused = false
     config.enemy.phaseTwo.thresholdPercent = 0
     config.enemy.moves.arc.windupFrames = 160
-    enemy.posture = 40
     tick({}, config.enemy.idleFrames)
     expect(enemy.action.phase).toBe('windup')
+    damagePosture(state, config.enemy.maxPosture - 40, config)
     charge()
     expect(enemy.hp).toBe(144)
     expect(enemy.posture).toBe(0)
     expect(enemy.action).toMatchObject({ phase: 'vulnerable', elapsed: 0 })
     untilFree()
     tap()
-    expect(enemy.hp).toBe(117)
+    expect(enemy.hp).toBeCloseTo(119.7)
     untilFree()
     tick({ magic: true, aim: enemy.position })
     tick({}, config.magic.windupFrames)
-    expect(enemy.hp).toBe(88.5)
+    expect(enemy.hp).toBeCloseTo(94.05)
     tick({}, config.enemy.vulnerableFrames - enemy.action.elapsed - 1)
     expect(enemy.action.phase).toBe('vulnerable')
+    expect(enemy.posture).toBe(0)
     tick()
     expect(enemy.action.phase).toBe('idle')
-    expect(enemy.posture).toBe(100)
+    expect(enemy.posture).toBe(config.enemy.maxPosture)
   })
 
   test('弹反削空架势时直接进入倒地易伤', () => {
-    const { enemy, tick, incoming } = practice()
-    enemy.posture = 40
+    const { state, enemy, config, tick, incoming } = practice()
     incoming('arc', 3)
+    damagePosture(state, config.enemy.maxPosture - 40, config)
     tick({ parry: true, aim: enemy.position })
     tick({}, 2)
     expect(enemy.posture).toBe(0)
@@ -331,10 +333,10 @@ describe('施法、易伤与血瓶', () => {
     tick({ potion: true })
     tick({}, 7)
     expect(player.action).toBeNull()
-    expect(player.hp).toBe(53)
+    expect(player.hp).toBe(57)
     expect(player.potions).toBe(2)
     tick({}, 45)
-    expect(player.hp).toBe(53)
+    expect(player.hp).toBe(57)
   })
 })
 
