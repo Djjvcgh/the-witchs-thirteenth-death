@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { createConfig } from '../src/game/config/m1'
+import { createConfig } from '../src/game/config/combat'
 import { createCombat, stepCombat } from '../src/game/core/combat'
 import { createFixedStep } from '../src/game/core/fixed-step'
 

@@ -1,6 +1,7 @@
 import './ui/style.css'
-import { createConfig } from './game/config/m1'
+import { createConfig } from './game/config/combat'
 import { createCombat, stepCombat } from './game/core/combat'
+import type { CombatEvent } from './game/core/combat'
 import { createFixedStep } from './game/core/fixed-step'
 import { createCanvasRenderer } from './game/render/canvas'
 import { createDebugPane } from './ui/debug-pane'
@@ -20,19 +21,25 @@ const toggle = element<HTMLButtonElement>('debug-toggle')
 const config = createConfig()
 const renderer = createCanvasRenderer(canvas, stage)
 const input = bindInput(canvas, renderer.toWorld)
-const updateHud = createHud(element('status'), element('state-overlay'), element('view-size'))
+const updateHud = createHud(element('status'), element('state-overlay'), element('view-size'), element('potions'), element('instant-cast'))
 let combat = createCombat(config)
 let previousFrame: number | undefined
-const simulation = createFixedStep(() => stepCombat(combat, input.sample(), config))
+const effects: CombatEvent[] = []
+const simulation = createFixedStep(() => {
+  stepCombat(combat, input.sample(), config)
+  effects.push(...combat.events)
+})
 
 function resetClock() {
   previousFrame = undefined
   simulation.reset()
   input.clear()
+  effects.length = 0
 }
 
 function draw(elapsedSeconds: number, snapCamera = false) {
-  renderer.draw(combat, config, elapsedSeconds, snapCamera)
+  renderer.draw(combat, config, effects, elapsedSeconds, snapCamera)
+  effects.length = 0
   updateHud(combat, config, renderer.viewLabel())
 }
 

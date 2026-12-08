@@ -8,7 +8,7 @@ export function bindInput(canvas: HTMLCanvasElement, toWorld: (point: Vec2) => V
   const keys = new Set<string>()
   let point: Vec2 | undefined
   let attackHeld = false
-  let actions: Pick<CombatInput, 'attackReleased' | 'parry' | 'dodge' | 'magic' | 'potion'> = {}
+  let actions: Pick<CombatInput, 'attackPressed' | 'attackReleased' | 'parry' | 'dodge' | 'magic' | 'potion'> = {}
 
   function clear() {
     keys.clear()
@@ -46,7 +46,10 @@ export function bindInput(canvas: HTMLCanvasElement, toWorld: (point: Vec2) => V
     event.preventDefault()
     canvas.focus({ preventScroll: true })
     track(event)
-    if (event.button === 0) attackHeld = true
+    if (event.button === 0) {
+      attackHeld = true
+      actions.attackPressed = true
+    }
     if (event.button === 2) actions.parry = true
   })
   window.addEventListener('mouseup', (event) => {

@@ -25,17 +25,21 @@
             <div class="meter mp" data-meter="mp"><label for="mp">魔力</label><span></span><progress id="mp" max="60" value="60"></progress></div>
             <div class="meter target-hp" data-meter="enemyHp"><label for="enemy-hp">敌人生命</label><span></span><progress id="enemy-hp" max="180" value="180"></progress></div>
             <div class="meter posture" data-meter="posture"><label for="posture">敌人架势</label><span></span><progress id="posture" max="100" value="100"></progress></div>
+            <div class="potions"><span>血瓶</span><span id="potions">2 口</span><kbd>R</kbd></div>
           </section>
           <div class="stage" id="stage">
             <canvas id="arena" width="480" height="270" tabindex="0" aria-label="战斗竞技场" aria-describedby="controls"></canvas>
             <div id="state-overlay" class="state-overlay" hidden></div>
           </div>
           <div class="readout">
-            <span id="status">等待敌人动招</span>
+            <div class="combat-readout">
+              <span id="status">等待敌人动招</span>
+              <span id="instant-cast" hidden></span>
+            </div>
             <span id="view-size" aria-label="虚拟画布尺寸和缩放"></span>
           </div>
         </div>
-        <aside id="debug-pane" class="debug-pane" aria-label="M1 调试面板" hidden></aside>
+        <aside id="debug-pane" class="debug-pane" aria-label="M2 调试面板" hidden></aside>
       </section>
 
       <footer id="controls" class="controls" aria-label="操作说明">

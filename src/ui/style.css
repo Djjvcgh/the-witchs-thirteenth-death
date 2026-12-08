@@ -66,8 +66,10 @@ h1 { margin: 0; font-family: "Songti SC", "SimSun", serif; font-size: clamp(22px
   border-bottom: 1px solid #3b3446;
 }
 
-.meter { display: grid; grid-template-columns: 1fr auto; gap: 6px; font-size: 12px; }
+.meter, .potions { display: grid; grid-template-columns: 1fr auto; gap: 6px; font-size: 12px; }
 .meter span, #view-size { color: #b2aabd; font-variant-numeric: tabular-nums; }
+.potions #potions { color: #f0aaac; font-variant-numeric: tabular-nums; }
+.potions kbd { grid-column: 1; justify-self: start; padding-block: 0; font-size: 10px; }
 .meter.hp { --fill: #d76c89; }
 .meter.stamina { --fill: #90c48e; }
 .meter.mp { --fill: #84a9ed; }
@@ -109,6 +111,10 @@ canvas {
   border-top: 1px solid #3b3446;
   font-size: 13px;
 }
+
+.combat-readout { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; }
+#instant-cast { padding: 2px 6px; border: 1px solid #54738a; border-radius: 3px; color: #b2e5ff; background: #202e42; font-variant-numeric: tabular-nums; }
+#view-size { white-space: nowrap; }
 
 .state-overlay {
   position: absolute;

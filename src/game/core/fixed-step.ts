@@ -1,4 +1,4 @@
-import { MAX_CATCH_UP_TICKS, TICK_HZ } from '../config/m1'
+import { MAX_CATCH_UP_TICKS, TICK_HZ } from '../config/combat'
 
 export const STEP_SECONDS = 1 / TICK_HZ
 
