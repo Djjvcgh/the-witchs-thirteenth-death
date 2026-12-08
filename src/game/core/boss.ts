@@ -6,6 +6,7 @@ import { angleTo, direction } from './geometry'
 import type { Circle, Sector, Vec2 } from './geometry'
 
 type Attacking = { move: BossMove; facing: number; elapsed: number; contacted: boolean }
+type Target = { position: Vec2; step: Vec2 }
 
 export type BossAction =
   | { phase: 'idle' | 'parried' | 'vulnerable'; elapsed: number }
@@ -35,13 +36,22 @@ export function bossActiveFrames(move: BossMove, config: GameConfig): number {
   return (volley.shots - 1) * volley.intervalFrames + 1
 }
 
+function volleyFacing(origin: Vec2, target: Target, facing: number, config: GameConfig): number {
+  const { speed, range, leadRatio } = config.enemy.moves.volley
+  const { position, step } = target
+  const distance = Math.min(range, Math.hypot(position.x - origin.x, position.y - origin.y))
+  // Aim using the player's last simulated displacement, including movement slowdown and walls.
+  const leadFrames = distance * leadRatio / (speed * STEP_SECONDS)
+  return angleTo(origin, { x: position.x + step.x * leadFrames, y: position.y + step.y * leadFrames }, facing)
+}
+
 function advanceImpact(
-  action: Attacking, playerPosition: Vec2, bossPosition: Vec2, frostScale: number, config: GameConfig,
+  action: Attacking, target: Target, bossPosition: Vec2, frostScale: number, config: GameConfig,
   moveBoss: (delta: Vec2) => void, strike: (move: BossMove, facing: number) => boolean,
 ): void {
   if (action.move === 'volley') {
     if (action.elapsed % config.enemy.moves.volley.intervalFrames === 0) {
-      const facing = action.elapsed === 0 ? action.facing : angleTo(bossPosition, playerPosition, action.facing)
+      const facing = action.elapsed === 0 ? action.facing : volleyFacing(bossPosition, target, action.facing, config)
       strike('volley', facing)
     }
     return
@@ -56,10 +66,11 @@ function advanceImpact(
 }
 
 export function stepBoss(
-  enemy: { action: BossAction; position: Vec2; posture: number; rng: number }, playerPosition: Vec2,
+  enemy: { action: BossAction; position: Vec2; posture: number; rng: number }, target: Target,
   frostScale: number, config: GameConfig, moveBoss: (delta: Vec2) => void, strike: (move: BossMove, facing: number) => boolean,
 ): void {
   const action = enemy.action
+  const playerPosition = target.position
   if (config.debug.enemyPaused && action.phase !== 'parried' && action.phase !== 'vulnerable') return
   const tuning = config.enemy
   action.elapsed++
@@ -67,7 +78,8 @@ export function stepBoss(
     case 'idle': {
       const distance = Math.hypot(playerPosition.x - enemy.position.x, playerPosition.y - enemy.position.y)
       const facing = angleTo(enemy.position, playerPosition, Math.PI)
-      if (action.elapsed >= tuning.idleFrames) {
+      const idleFrames = distance >= tuning.pressureDistance ? tuning.pressureIdleFrames : tuning.idleFrames
+      if (action.elapsed >= idleFrames) {
         enemy.rng = (Math.imul(enemy.rng, 1664525) + 1013904223) >>> 0
         const mode = config.debug.enemyMode
         const move = mode === 'auto' ? chooseBossMove(distance, enemy.rng / 0x100000000, config) : mode
@@ -80,17 +92,23 @@ export function stepBoss(
       break
     }
     case 'windup': {
-      if (action.elapsed < tuning.moves[action.move].windupFrames) return
+      const move = tuning.moves[action.move]
+      if ('trackingRatio' in move && action.elapsed <= Math.floor(move.windupFrames * move.trackingRatio)) {
+        action.facing = action.move === 'volley'
+          ? volleyFacing(enemy.position, target, action.facing, config)
+          : angleTo(enemy.position, playerPosition, action.facing)
+      }
+      if (action.elapsed < move.windupFrames) return
       const impact = { ...action, phase: 'impact' as const, elapsed: 0 }
       enemy.action = impact
-      advanceImpact(impact, playerPosition, enemy.position, frostScale, config, moveBoss, strike)
+      advanceImpact(impact, target, enemy.position, frostScale, config, moveBoss, strike)
       break
     }
     case 'impact':
       if (action.elapsed >= bossActiveFrames(action.move, config)) {
         enemy.action = { ...action, phase: 'recovery', elapsed: 0 }
       } else {
-        advanceImpact(action, playerPosition, enemy.position, frostScale, config, moveBoss, strike)
+        advanceImpact(action, target, enemy.position, frostScale, config, moveBoss, strike)
       }
       break
     case 'recovery':

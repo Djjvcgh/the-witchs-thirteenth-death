@@ -54,7 +54,9 @@ function trial(build: Partial<Build> = {}, distance = 43) {
   function incoming(move: BossMove, frames: number) {
     config.debug.enemyPaused = false
     config.debug.enemyMode = move
-    tick(config.enemy.idleFrames + config.enemy.moves[move].windupFrames - frames)
+    for (let frame = 0; frame < Math.max(config.enemy.idleFrames, config.enemy.pressureIdleFrames) && enemy.action.phase === 'idle'; frame++) tick()
+    expect(enemy.action).toMatchObject({ phase: 'windup', move })
+    tick(config.enemy.moves[move].windupFrames - frames)
   }
 
   return { config, state, player, enemy, events, tick, finish, tap, charge, cast, incoming }
@@ -68,11 +70,11 @@ describe('元素印记', () => {
     expect(enemy.hp).toBe(161)
     if (action === 'attack') tap()
     else charge()
-    const expected = action === 'attack' ? 125 : 109
+    const expected = action === 'attack' ? 119 : 101
     expect(enemy.hp).toBe(expected)
     expect(enemy.mark).toBeNull()
     tap()
-    expect(enemy.hp).toBe(expected - 12)
+    expect(enemy.hp).toBe(expected - 18)
     expect(events.filter((kind) => kind === 'fireBurst')).toHaveLength(1)
   })
 
@@ -97,11 +99,10 @@ describe('元素印记', () => {
       fight.config.debug.enemyPaused = false
       fight.tick(10)
     }
-    expect(340 - normal.enemy.position.x).toBeCloseTo(12)
-    expect(340 - chilled.enemy.position.x).toBeCloseTo(5.76)
+    expect(340 - normal.enemy.position.x).toBeCloseTo(10 * 88 / 60)
+    expect(340 - chilled.enemy.position.x).toBeCloseTo(10 * 88 / 60 * 0.48)
     for (const fight of [normal, chilled]) {
-      fight.config.debug.enemyMode = 'dash'
-      fight.tick(fight.config.enemy.idleFrames - 10 + fight.config.enemy.moves.dash.windupFrames - 1)
+      fight.incoming('dash', 1)
     }
     const normalStart = normal.enemy.position.x
     const chilledStart = chilled.enemy.position.x
@@ -116,7 +117,7 @@ describe('元素印记', () => {
     expect(chilled.enemy.posture).toBe(100)
     chilled.charge()
     expect(chilled.enemy.mark).toBeNull()
-    expect(chilled.enemy.posture).toBe(36)
+    expect(chilled.enemy.posture).toBe(24)
     expect(chilled.events).toContain('frostShatter')
   })
 
@@ -166,7 +167,7 @@ describe('基础灵魂刻印与选配', () => {
     expect(events).toContain('shadow')
   })
 
-  test.each([['sword', 54, 20], ['staff', 50, 12]] as const)('猩红和聚魔在 %s 的回血与回魔分开结算', (weapon, hp, mp) => {
+  test.each([['sword', 54, 22], ['staff', 50, 12]] as const)('猩红和聚魔在 %s 的回血与回魔分开结算', (weapon, hp, mp) => {
     const { player, tap } = trial({ weapon, engravings: ['crimson', 'mana'] })
     player.hp = 50
     player.mp = 0
@@ -194,7 +195,8 @@ describe('基础灵魂刻印与选配', () => {
     tap()
     expect(enemy.posture).toBe(100)
     charge()
-    expect(enemy.posture).toBe(12)
+    expect(enemy.posture).toBe(0)
+    expect(enemy.action.phase).toBe('vulnerable')
   })
 })
 
@@ -202,7 +204,7 @@ describe('法杖与首领压制', () => {
   test('法杖普攻受最大射程限制，施射前摇和后摇显著减速', () => {
     const near = trial({ weapon: 'staff' }, 125)
     near.tap()
-    expect(near.enemy.hp).toBe(165)
+    expect(near.enemy.hp).toBe(171)
     const far = trial({ weapon: 'staff' }, 195)
     far.tap()
     expect(far.enemy.hp).toBe(180)
@@ -226,12 +228,12 @@ describe('法杖与首领压制', () => {
     tick(config.weapons.staff.charge.holdFrames - 1, { attackHeld: true })
     tick(1, { attackReleased: true })
     tick(config.weapons.staff.charge.windupFrames + 13)
-    expect(enemy.hp).toBe(150)
-    expect(enemy.posture).toBe(67)
+    expect(enemy.hp).toBe(158)
+    expect(enemy.posture).toBe(78)
     expect(player.stamina).toBe(68)
     expect(state.projectiles.find((shot) => shot.kind === 'weapon')?.position.x).toBeGreaterThan(enemy.position.x)
     finish()
-    expect(enemy.hp).toBe(150)
+    expect(enemy.hp).toBe(158)
   })
 
   test('法杖低耗魔，完美屏障同帧生效并将星屑独立反弹伤害、削架势', () => {
@@ -244,7 +246,7 @@ describe('法杖与首领压制', () => {
     config.weapons.staff.parry.mpGain = 3
     config.enemy.moveSpeed = 0
     incoming('volley', 1)
-    tick(14)
+    tick(10)
     expect(player.hp).toBe(100)
     tick(1, { parry: true })
     expect(player.hp).toBe(100)
@@ -267,7 +269,7 @@ describe('法杖与首领压制', () => {
       return Array.from({ length: 100 }, (_, i) => chooseBossMove(distance, (i + 0.5) / 100, config))
         .filter((move) => move === 'dash' || move === 'volley').length
     }
-    expect(pressureAt(43)).toBe(27)
+    expect(pressureAt(43)).toBe(45)
     expect(pressureAt(160)).toBe(94)
   })
 
@@ -276,11 +278,38 @@ describe('法杖与首领压制', () => {
     config.debug.enemyPaused = false
     config.enemy.far.volley = 0
     config.enemy.far.chant = 0
-    tick(config.enemy.idleFrames)
-    expect(enemy.action).toMatchObject({ phase: 'windup', move: 'dash' })
+    tick(config.enemy.pressureIdleFrames - 1)
+    expect(enemy.action.phase).toBe('idle')
+    tick()
+    expect(enemy.action).toMatchObject({ phase: 'windup', move: 'dash', elapsed: 0 })
     const start = enemy.position.x
     tick(config.enemy.moves.dash.windupFrames + 11)
     expect(start - enemy.position.x).toBeGreaterThan(70)
+  })
+
+  test.each([[0, 0], [0.3, 9], [0.6, 18]])('瞬步突刺追踪比例 %d 时，第 %i 帧后锁住预警方向', (ratio, lastTrackingFrame) => {
+    const { config, player, enemy, incoming, tick } = trial({}, 150)
+    config.enemy.moveSpeed = 0
+    config.enemy.moves.dash.trackingRatio = ratio
+    incoming('dash', 30)
+    tick(lastTrackingFrame, { move: { x: 0, y: 1 } })
+    const facing = Math.atan2(player.position.y - enemy.position.y, player.position.x - enemy.position.x)
+    expect(enemy.action).toMatchObject({ phase: 'windup', elapsed: lastTrackingFrame, facing })
+    tick(30 - lastTrackingFrame, { move: { x: 0, y: 1 } })
+    expect(enemy.action).toMatchObject({ phase: 'impact', facing })
+  })
+
+  test('星屑后续弹沿玩家的横移方向提前瞄准', () => {
+    const { config, state, player, enemy, incoming, tick } = trial({}, 130)
+    config.enemy.moveSpeed = 0
+    incoming('volley', 1)
+    tick()
+    expect(state.projectiles[0].facing).toBe(Math.PI)
+    tick(11, { move: { x: 0, y: 1 } })
+    const followUp = state.projectiles[1]
+    expect(followUp.kind).toBe('boss')
+    const crossingY = enemy.position.y + (player.position.x - enemy.position.x) * Math.tan(followUp.facing)
+    expect(crossingY).toBeGreaterThan(player.position.y + 25)
   })
 
   test('星屑连射按间隔发射三枚，迟暮与咏唱不能被弹反', () => {
@@ -289,11 +318,11 @@ describe('法杖与首领压制', () => {
     ranged.incoming('volley', 1)
     ranged.tick()
     expect(ranged.state.projectiles).toHaveLength(1)
-    ranged.tick(14)
+    ranged.tick(10)
     expect(ranged.state.projectiles).toHaveLength(1)
     ranged.tick()
     expect(ranged.state.projectiles).toHaveLength(2)
-    ranged.tick(15)
+    ranged.tick(11)
     expect(ranged.state.projectiles).toHaveLength(3)
     for (const move of ['cleave', 'chant'] as const) {
       const fight = trial({ weapon: 'staff' })

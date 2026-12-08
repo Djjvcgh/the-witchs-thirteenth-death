@@ -69,21 +69,30 @@ function trialInput(state: CombatState, config: ReturnType<typeof createConfig>)
   return input
 }
 
-test.each<Build>([
-  { weapon: 'sword', spell: 'fire', engravings: ['crimson'] },
-  { weapon: 'staff', spell: 'lightning', engravings: ['thunder'] },
-])('$weapon 使用默认数值和自动选招独立击败第一阶段', (build) => {
+function runTrial(build: Build, seed: number) {
   const config = createConfig()
-  const state = createCombat(config, build)
+  const state = createCombat(config, build, seed)
   const events = new Set<string>()
-  for (let frame = 0; frame < TICK_HZ * 90 && state.enemy.hp > 0 && state.player.hp > 0; frame++) {
-    stepCombat(state, trialInput(state, config), config)
+  let frames = 0
+  for (; frames < TICK_HZ * 90 && state.enemy.hp > 0 && state.player.hp > 0; frames++) {
+    const input = state.hitstop > 0 ? { move: { x: 0, y: 0 } } : trialInput(state, config)
+    stepCombat(state, input, config)
     for (const event of state.events) events.add(event.kind)
   }
   expect(state.enemy.hp).toBe(0)
   expect(state.player.hp).toBeGreaterThan(0)
   expect(events).toContain('attack')
-  expect(events).toContain(build.weapon === 'sword' ? 'fireBurst' : 'lightningStrike')
+  expect(events).toContain('parry')
+  return { events, frames }
+}
+
+test.each([11, 1234, 2026])('选招种子 %i 下双武器均可通关，魔剑近战构筑更快', (seed) => {
+  const sword = runTrial({ weapon: 'sword', spell: 'fire', engravings: ['crimson'] }, seed)
+  const staff = runTrial({ weapon: 'staff', spell: 'lightning', engravings: ['thunder'] }, seed)
+  expect(sword.events).toContain('fireBurst')
+  expect(staff.events).toContain('lightningStrike')
+  expect(staff.events).toContain('reflection')
+  expect(sword.frames).toBeLessThan(staff.frames)
 })
 
 test('法杖持续后撤并连发普攻时会受到远距压制', () => {
@@ -92,7 +101,8 @@ test('法杖持续后撤并连发普攻时会受到远距压制', () => {
   let pressure = false
   for (let frame = 0; frame < TICK_HZ * 25 && state.player.hp > 0 && state.enemy.hp > 0; frame++) {
     const distance = Math.hypot(state.player.position.x - state.enemy.position.x, state.player.position.y - state.enemy.position.y)
-    const shoot = state.hitstop === 0 && !state.player.action && distance < config.weapons.staff.attack.range
+    const shoot = state.hitstop === 0 && !state.player.action
+      && distance >= config.enemy.pressureDistance && distance < config.weapons.staff.attack.range
     stepCombat(state, { move: { x: -1, y: 0 }, aim: state.enemy.position, attackPressed: shoot, attackReleased: shoot }, config)
     const attack = state.enemy.action
     if (attack.phase === 'windup' && distance >= config.enemy.pressureDistance && (attack.move === 'volley' || attack.move === 'dash')) pressure = true
@@ -100,4 +110,27 @@ test('法杖持续后撤并连发普攻时会受到远距压制', () => {
   expect(pressure).toBe(true)
   expect(state.player.hp).toBe(0)
   expect(state.enemy.hp).toBeGreaterThan(0)
+})
+
+test.each([1, -1])('法杖沿首领切线绕圈并在空档普攻（方向 %i）仍会被击败', (turn) => {
+  const config = createConfig()
+  const state = createCombat(config, { weapon: 'staff', spell: 'fire', engravings: ['mana'] })
+  let pressureHits = 0
+  for (let frame = 0; frame < TICK_HZ * 90 && state.player.hp > 0 && state.enemy.hp > 0; frame++) {
+    const { player, enemy } = state
+    const dx = enemy.position.x - player.position.x
+    const dy = enemy.position.y - player.position.y
+    const distance = Math.hypot(dx, dy)
+    const inward = Math.max(-1, Math.min(1, (distance - 115) / 36))
+    const move = { x: inward * dx - turn * dy, y: inward * dy + turn * dx }
+    const phase = enemy.action.phase
+    const shoot = !player.action && state.hitstop === 0 && distance <= config.weapons.staff.attack.range
+      && (phase === 'idle' || phase === 'recovery')
+    stepCombat(state, { move, aim: enemy.position, attackPressed: shoot, attackReleased: shoot }, config)
+    if (state.events.some((event) => event.kind === 'received') && /受到(瞬步突刺|星屑连射)/.test(state.notice?.text ?? '')) pressureHits++
+  }
+  expect(state.player.hp, `首领剩余 ${state.enemy.hp} 生命`).toBe(0)
+  expect(pressureHits).toBeGreaterThan(0)
+  expect(state.enemy.hp).toBeGreaterThan(0)
+  expect(state.enemy.hp).toBeLessThan(config.enemy.maxHp)
 })

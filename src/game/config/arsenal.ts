@@ -29,18 +29,18 @@ export function createArsenal() {
     weapons: {
       sword: {
         attack: { windupFrames: 5, activeFrames: 4, recoveryFrames: 18, moveScale: 0.45, cancelFrom: 0.5,
-          radius: 45, angleDegrees: 100, damage: 12, mpGain: 12 },
+          radius: 45, angleDegrees: 100, damage: 18, mpGain: 14 },
         charge: { holdFrames: 27, windupFrames: 7, activeFrames: 5, recoveryFrames: 24, moveScale: 0.3,
-          range: 98, speed: 390, radius: 11, damage: 28, staminaCost: 30, postureDamage: 28, mpGain: 16 },
+          range: 98, speed: 390, radius: 11, damage: 36, staminaCost: 30, postureDamage: 40, mpGain: 18 },
         parry: { windupFrames: 2, activeFrames: 7, recoveryFrames: 12, moveScale: 0.35, perfectStart: 0, perfectFrames: 7,
           radius: 56, angleDegrees: 116, failureCost: 18, staminaGain: 32, mpGain: 26, postureDamage: 40 },
       },
       staff: {
         mpScale: 0.7,
         attack: { windupFrames: 15, activeFrames: 3, recoveryFrames: 23, moveScale: 0.16, cancelFrom: 0.5,
-          range: 140, speed: 355, radius: 5, damage: 15, mpGain: 4 },
+          range: 140, speed: 355, radius: 5, damage: 9, mpGain: 4 },
         charge: { holdFrames: 30, windupFrames: 17, activeFrames: 4, recoveryFrames: 30, moveScale: 0.12,
-          range: 154, speed: 510, radius: 8, damage: 30, staminaCost: 32, postureDamage: 33, mpGain: 6 },
+          range: 154, speed: 510, radius: 8, damage: 22, staminaCost: 32, postureDamage: 22, mpGain: 6 },
         parry: { windupFrames: 0, activeFrames: 7, recoveryFrames: 17, moveScale: 0.3, perfectStart: 0, perfectFrames: 7,
           radius: 56, angleDegrees: 152, failureCost: 18, staminaGain: 32, mpGain: 26, postureDamage: 40,
           reflectionDamage: 24, reflectionPosture: 17, reflectionRange: 520, reflectionSpeed: 580 },

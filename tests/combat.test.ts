@@ -60,11 +60,11 @@ describe('动作响应与取消', () => {
     tick({}, config.weapons.sword.attack.windupFrames - 2)
     expect(enemy.hp).toBe(180)
     tick()
-    expect(enemy.hp).toBe(168)
+    expect(enemy.hp).toBe(162)
     untilFree()
-    expect(enemy.hp).toBe(168)
+    expect(enemy.hp).toBe(162)
     tap({ x: 0, y: player.position.y })
-    expect(enemy.hp).toBe(168)
+    expect(enemy.hp).toBe(162)
     expect(player.stamina).toBe(100)
   })
 
@@ -78,8 +78,8 @@ describe('动作响应与取消', () => {
     expect(player.action).toMatchObject({ kind: 'charge', phase: 'windup' })
     expect(player.stamina).toBe(70)
     tick({}, config.weapons.sword.charge.windupFrames)
-    expect(enemy.hp).toBe(152)
-    expect(enemy.posture).toBe(72)
+    expect(enemy.hp).toBe(144)
+    expect(enemy.posture).toBe(60)
   })
 
   test('长按阈值前一帧松手，已走完前摇的普攻同帧命中', () => {
@@ -87,7 +87,7 @@ describe('动作响应与取消', () => {
     tick({ attackPressed: true, attackHeld: true, aim: enemy.position })
     tick({ attackHeld: true }, config.weapons.sword.charge.holdFrames - 2)
     tick({ attackReleased: true })
-    expect(enemy.hp).toBe(168)
+    expect(enemy.hp).toBe(162)
     expect(player.stamina).toBe(100)
   })
 
@@ -110,7 +110,7 @@ describe('动作响应与取消', () => {
     expect(player.action).toMatchObject({ kind: 'attack', phase: 'recovery' })
     tick()
     expect(player.action?.kind).toBe(defense)
-    expect(enemy.hp).toBe(168)
+    expect(enemy.hp).toBe(162)
   })
 
   test('闪避起步仅扣一次精力并按固定方向位移', () => {
@@ -265,20 +265,20 @@ describe('施法、易伤与血瓶', () => {
     const { enemy, config, tick, charge, tap, untilFree } = practice()
     config.debug.enemyPaused = false
     config.enemy.moves.arc.windupFrames = 160
-    enemy.posture = 28
+    enemy.posture = 40
     tick({}, config.enemy.idleFrames)
     expect(enemy.action.phase).toBe('windup')
     charge()
-    expect(enemy.hp).toBe(152)
+    expect(enemy.hp).toBe(144)
     expect(enemy.posture).toBe(0)
     expect(enemy.action).toMatchObject({ phase: 'vulnerable', elapsed: 0 })
     untilFree()
     tap()
-    expect(enemy.hp).toBe(134)
+    expect(enemy.hp).toBe(117)
     untilFree()
     tick({ magic: true, aim: enemy.position })
     tick({}, config.magic.windupFrames)
-    expect(enemy.hp).toBe(105.5)
+    expect(enemy.hp).toBe(88.5)
     tick({}, config.enemy.vulnerableFrames - enemy.action.elapsed - 1)
     expect(enemy.action.phase).toBe('vulnerable')
     tick()
@@ -354,7 +354,7 @@ describe('竞技场与打击结算', () => {
     tick({}, config.feedback.knockbackFrames)
     expect(enemy.action.elapsed).toBe(6)
     expect(Math.hypot(enemy.position.x - player.position.x, enemy.position.y - player.position.y)).toBeCloseTo(oldDistance + 14)
-    expect(enemy.hp).toBe(152)
+    expect(enemy.hp).toBe(144)
   })
 
   test('八向移动归一化，角色圆形足迹留在竞技场内', () => {

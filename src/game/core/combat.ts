@@ -455,6 +455,7 @@ export function stepCombat(state: CombatState, input: CombatInput, config: GameC
 
   advanceAction(state, config)
   startQueuedAction(state, input, config)
+  const beforeMove = player.position
   moveBody(player, playerMotion(player, input.move, config), bounds, config.player.radius, { center: enemy.position, radius: config.enemy.radius })
   moveBody(enemy, { x: 0, y: 0 }, bounds, config.enemy.radius, { center: player.position, radius: config.player.radius })
 
@@ -465,7 +466,8 @@ export function stepCombat(state: CombatState, input: CombatInput, config: GameC
   if (enemy.hp > 0) resolvePlayerAction(state, config)
   if (enemy.hp > 0 && enemy.action === enemyAction) {
     const frostScale = enemy.mark?.spell === 'frost' ? config.spells.frost.slowScale : 1
-    stepBoss(enemy, player.position, frostScale, config, (delta) => {
+    const step = { x: player.position.x - beforeMove.x, y: player.position.y - beforeMove.y }
+    stepBoss(enemy, { position: player.position, step }, frostScale, config, (delta) => {
       moveBody(enemy, delta, bounds, config.enemy.radius, { center: player.position, radius: config.player.radius }, false)
     }, (move, facing) => fireBossMove(state, config, move, facing))
   }
