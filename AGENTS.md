@@ -4,7 +4,8 @@
 技术栈：TypeScript + Vite + 原生 HTML5 Canvas 2D + 原生 HTML/CSS UI + Tweakpane + Vitest。
 
 ## 先读文档（按需读取，勿凭记忆猜测）
-- `PROCESS.md`：当前里程碑进度、三方协同流程、交接记录与当前待办任务单。
+- `PROCESS.md`：里程碑看板、三方协同流程与干净的交接日志。
+- `PHASE.md`：当前活跃阶段与 Sprint 任务拆解（执行方按当前 Sprint 施工）。
 - `docs/PRD-v0.2.md`：唯一权威需求、玩法规则、架构红线与各阶段验收标准。
 - `docs/decisions-game-design.md`：D1–D13 关键设计决策及背后理由。
 
