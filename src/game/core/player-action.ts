@@ -7,7 +7,7 @@ type Action = { phase: Phase; frame: number; facing: number; resolved: boolean }
 
 export type PlayerAction = Action & (
   | { kind: 'attack'; weapon: WeaponId; release: 'attack' | 'charge' | null }
-  | { kind: 'magic'; instant: boolean; cost: number; spell: SpellId; aim: Vec2 | undefined }
+  | { kind: 'magic'; instant: boolean; cost: number; spell: SpellId; aim: Vec2 | undefined; extraRecoveryFrames: number }
   | { kind: 'charge'; weapon: WeaponId }
   | { kind: 'potion' }
   | { kind: 'parry'; weapon: WeaponId }
@@ -24,7 +24,7 @@ export function phaseFrames(action: PlayerAction, config: GameConfig): number {
   switch (action.phase) {
     case 'windup': return timing.windupFrames
     case 'active': return timing.activeFrames
-    case 'recovery': return timing.recoveryFrames
+    case 'recovery': return timing.recoveryFrames + (action.kind === 'magic' ? action.extraRecoveryFrames : 0)
   }
 }
 

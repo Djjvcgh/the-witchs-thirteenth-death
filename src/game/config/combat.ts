@@ -1,6 +1,7 @@
 import { createArsenal } from './arsenal'
 import { createBossConfig } from './boss'
 import type { BossMode } from './boss'
+import { createRunConfig } from './run'
 
 export const TICK_HZ = 60
 export const MAX_CATCH_UP_TICKS = 8
@@ -15,6 +16,7 @@ export function createConfig() {
     stamina: { regenPerSecond: 16, regenDelayFrames: 60 },
     input: { bufferFrames: 7 },
     ...createArsenal(),
+    run: createRunConfig(),
     dodge: {
       frames: 16, speed: 265, staminaCost: 22,
       invulnerableStart: 1, invulnerableFrames: 10, perfectStart: 2, perfectFrames: 6, mpGain: 8,
@@ -30,7 +32,7 @@ export function createConfig() {
       received: { hitstopFrames: 5, knockbackDistance: 12, shakePixels: 4 },
     },
     feedback: { knockbackFrames: 6, shakeFrames: 12, flashFrames: 14, noticeFrames: 78 },
-    debug: { shapes: false, states: false, invincible: false, enemyPaused: false, enemyMode: 'auto' as BossMode },
+    debug: { shapes: false, states: false, invincible: false, enemyPaused: false, enemyMode: 'auto' as BossMode, keepAtDeathCap: false },
   }
 }
 

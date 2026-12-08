@@ -1,14 +1,15 @@
 import { spells } from '../config/arsenal'
 import type { SpellId } from '../config/arsenal'
-import { bossMoves } from '../config/boss'
+import { bossMoves, phaseTwoAttacks } from '../config/boss'
 import type { BossMove } from '../config/boss'
 import type { GameConfig } from '../config/combat'
-import { bossArea, stepBoss } from './boss'
-import type { BossAction } from './boss'
-import { defaultBuild, normalizeBuild, spellCost } from './build'
+import { bossArea, phaseTwoThreshold, stepBoss, threatArea } from './boss'
+import type { BossAction, BossThreat } from './boss'
+import { defaultBuild, engravingTuning, normalizeBuild, spellCost } from './build'
 import type { Build } from './build'
 import { damageBoss, damagePosture, defenseSynergy, effect, impact, notice, spellHit, tickDelayedEffects, weaponHit } from './combat-effects'
 import type { DelayedEffect, SynergyEffect } from './combat-effects'
+import { clampDeathMarks, deathMarkStats } from './death-marks'
 import { STEP_SECONDS } from './fixed-step'
 import { angleTo, circlesOverlap, clamp, direction, distanceSquared, sectorOverlapsCircle } from './geometry'
 import type { Circle, Sector, Vec2 } from './geometry'
@@ -58,10 +59,12 @@ export interface CombatEvent {
 
 export interface CombatState {
   player: Player
-  enemy: Body & { hp: number; posture: number; action: BossAction; rng: number; mark: { spell: SpellId; remaining: number } | null }
+  enemy: Body & { hp: number; posture: number; action: BossAction; stage: 1 | 2; rng: number; mark: { spell: SpellId; remaining: number } | null }
   build: Build
+  deathMarks: number
   projectiles: Projectile[]
   delayed: DelayedEffect[]
+  threats: BossThreat[]
   notice: { text: string; frames: number } | null
   hitstop: number
   events: CombatEvent[]
@@ -77,14 +80,15 @@ export function arenaSize(config: GameConfig): Vec2 {
   return { x: Math.round(view.x * config.arena.sizeRatio), y: Math.round(view.y * config.arena.sizeRatio) }
 }
 
-export function createCombat(config: GameConfig, build = defaultBuild, seed = 11): CombatState {
+export function createCombat(config: GameConfig, build = defaultBuild, seed = 11, marks = 0): CombatState {
   const arena = arenaSize(config)
+  const deathMarks = clampDeathMarks(marks)
   return {
     player: {
       position: { x: arena.x / 2 - 42, y: arena.y / 2 + 10 },
       impulse: null,
       facing: 0,
-      hp: config.player.maxHp,
+      hp: deathMarkStats(deathMarks, config).maxHp,
       stamina: config.player.maxStamina,
       mp: config.player.maxMp,
       potions: config.potion.charges,
@@ -99,12 +103,15 @@ export function createCombat(config: GameConfig, build = defaultBuild, seed = 11
       hp: config.enemy.maxHp,
       posture: config.enemy.maxPosture,
       action: { phase: 'idle', elapsed: 0 },
+      stage: 1,
       rng: seed,
       mark: null,
     },
     build: normalizeBuild(build),
+    deathMarks,
     projectiles: [],
     delayed: [],
+    threats: [],
     notice: null,
     hitstop: 0,
     events: [],
@@ -113,6 +120,32 @@ export function createCombat(config: GameConfig, build = defaultBuild, seed = 11
 
 export function setBuild(state: CombatState, build: Build): void {
   state.build = normalizeBuild(build)
+}
+
+export function setDeathMarks(state: CombatState, marks: number, config: GameConfig): void {
+  const previousMax = deathMarkStats(state.deathMarks, config).maxHp
+  state.deathMarks = clampDeathMarks(marks)
+  state.player.hp = Math.min(1, state.player.hp / previousMax) * deathMarkStats(state.deathMarks, config).maxHp
+}
+
+function enterBossPhaseTwo(state: CombatState, config: GameConfig): boolean {
+  const { enemy } = state
+  if (enemy.stage === 2 || enemy.hp <= 0 || enemy.hp >= phaseTwoThreshold(config)) return false
+  enemy.stage = 2
+  if (enemy.posture === 0) enemy.posture = config.enemy.maxPosture
+  enemy.action = { phase: 'transition', elapsed: 0 }
+  enemy.impulse = null
+  state.projectiles.length = 0
+  state.delayed.length = 0
+  state.threats.length = 0
+  return true
+}
+
+export function jumpToBossPhaseTwo(state: CombatState, config: GameConfig): void {
+  const threshold = phaseTwoThreshold(config)
+  if (state.enemy.stage === 2 || state.enemy.hp <= 0 || state.player.hp <= 0 || threshold <= 0) return
+  state.enemy.hp = Math.min(state.enemy.hp, threshold - Math.min(1, threshold / 2))
+  enterBossPhaseTwo(state, config)
 }
 
 export function playerSector(player: Player, params: { radius: number; angleDegrees: number }, facing = player.facing): Sector {
@@ -190,7 +223,8 @@ function advanceAction(state: CombatState, config: GameConfig): void {
     action.facing = player.facing
     if (action.release === null) return
     if (action.release === 'charge') {
-      const cost = config.weapons[action.weapon].charge.staminaCost
+      const extra = state.build.mutations?.includes('sunder') ? config.mutations.sunder.extraChargeCost : 0
+      const cost = config.weapons[action.weapon].charge.staminaCost + extra
       if (player.stamina < cost) {
         player.action = null
         notice(state, config, '精力不足，无法蓄力斩击')
@@ -211,7 +245,8 @@ function advanceAction(state: CombatState, config: GameConfig): void {
     action.phase = 'active'
   } else {
     if (action.kind === 'parry' && !action.resolved) {
-      spendStamina(player, config.weapons[action.weapon].parry.failureCost, config)
+      const extra = state.build.mutations?.includes('thunder') ? config.mutations.thunder.extraParryCost : 0
+      spendStamina(player, config.weapons[action.weapon].parry.failureCost + extra, config)
       notice(state, config, '弹反失败，消耗精力')
     }
     if ((action.kind === 'attack' || action.kind === 'charge') && !action.resolved) {
@@ -236,26 +271,30 @@ function startQueuedAction(state: CombatState, input: CombatInput, config: GameC
   player.queued = null
   const facing = player.facing
   switch (kind) {
-    case 'dodge':
-      if (player.stamina < config.dodge.staminaCost) {
+    case 'dodge': {
+      const extra = state.build.mutations?.includes('shadow') ? config.mutations.shadow.extraDodgeCost : 0
+      const cost = config.dodge.staminaCost + extra
+      if (player.stamina < cost) {
         notice(state, config, '精力不足，无法闪避')
         return
       }
-      spendStamina(player, config.dodge.staminaCost, config)
+      spendStamina(player, cost, config)
       player.action = { kind, ...baseAction(angleTo({ x: 0, y: 0 }, input.move, facing), 'active') }
       break
+    }
     case 'attack':
       player.action = { kind, weapon: state.build.weapon, ...baseAction(facing), release: input.attackHeld && !input.attackReleased ? null : 'attack' }
       break
     case 'magic': {
-      const cost = spellCost(state.build.weapon, config)
+      const cost = spellCost(state.build.weapon, config, state.build)
       if (player.mp < cost) {
         notice(state, config, '魔力不足')
         return
       }
       const instant = queued.instantAtPress || player.instantFrames > 0
       if (instant) player.instantFrames = 0
-      player.action = { kind, ...baseAction(facing, instant ? 'active' : 'windup'), instant, cost, spell: state.build.spell, aim: input.aim }
+      const extraRecoveryFrames = state.build.mutations?.includes('echo') ? config.mutations.echo.extraRecoveryFrames : 0
+      player.action = { kind, ...baseAction(facing, instant ? 'active' : 'windup'), instant, cost, extraRecoveryFrames, spell: state.build.spell, aim: input.aim }
       break
     }
     case 'potion':
@@ -278,7 +317,9 @@ function resolvePlayerAction(state: CombatState, config: GameConfig): void {
   if (action?.phase !== 'active' || action.resolved || action.kind === 'dodge' || action.kind === 'parry') return
 
   if (action.kind === 'potion') {
-    player.hp = Math.min(config.player.maxHp, player.hp + config.player.maxHp * config.potion.healFraction)
+    const maxHp = deathMarkStats(state.deathMarks, config).maxHp
+    const scale = state.build.mutations?.includes('crimson') ? config.mutations.crimson.potionHealScale : 1
+    player.hp = Math.min(maxHp, player.hp + maxHp * config.potion.healFraction * scale)
     player.potions--
     action.resolved = true
     notice(state, config, '饮用血瓶，恢复生命')
@@ -286,15 +327,16 @@ function resolvePlayerAction(state: CombatState, config: GameConfig): void {
   }
 
   if (action.kind === 'magic') {
-    player.mp -= action.cost
+    player.mp = Math.max(0, player.mp - action.cost)
     action.resolved = true
     const tuning = config.spells[action.spell]
     state.projectiles.push(projectile(player.position, action.facing, tuning, { kind: 'spell', spell: action.spell, instant: action.instant }))
     if (state.build.engravings.includes('echo')) {
       const distance = action.aim ? Math.min(tuning.range, Math.hypot(action.aim.x - player.position.x, action.aim.y - player.position.y)) : tuning.range
       const travel = direction(action.facing)
+      const { radius, damage, delayFrames } = engravingTuning('echo', state.build, config)
       state.delayed.push({
-        kind: 'echo', remaining: config.engravings.echo.delayFrames,
+        kind: 'echo', remaining: delayFrames, radius, damage,
         position: { x: player.position.x + travel.x * distance, y: player.position.y + travel.y * distance },
       })
     }
@@ -318,9 +360,10 @@ function resolvePlayerAction(state: CombatState, config: GameConfig): void {
   notice(state, config, action.kind === 'attack' ? '星辉魔弹发射' : action.weapon === 'sword' ? '蓄力剑气释放' : '蓄力穿透释放')
 }
 
-function receiveAttack(state: CombatState, config: GameConfig, move: BossMove, source: Vec2, shot?: Projectile): void {
+function receiveAttack(state: CombatState, config: GameConfig, move: BossMove | 'shadow', source: Vec2, shot?: Projectile): void {
   const { player, enemy } = state
   const action = player.action
+  const attack = move === 'shadow' ? phaseTwoAttacks.shadow : bossMoves[move]
   if (action?.kind === 'dodge' && dodgeInvulnerable(action, config)) {
     if (!action.resolved && perfectDodge(action, config)) {
       action.resolved = true
@@ -332,13 +375,13 @@ function receiveAttack(state: CombatState, config: GameConfig, move: BossMove, s
     return
   }
 
-  if (bossMoves[move].signal === 'blue' && action?.kind === 'parry' && !action.resolved && perfectParry(action, config)) {
+  if (attack.signal === 'blue' && action?.kind === 'parry' && !action.resolved && perfectParry(action, config)) {
     const tuning = config.weapons[action.weapon].parry
     const area = playerSector(player, tuning, action.facing)
     if (sectorOverlapsCircle(area, { center: source, radius: shot?.radius ?? config.enemy.radius })) {
       action.resolved = true
       player.stamina = Math.min(config.player.maxStamina, player.stamina + tuning.staminaGain)
-      const gain = Math.max(spellCost(state.build.weapon, config), spellCost(action.weapon, config), tuning.mpGain, config.dodge.mpGain + 1)
+      const gain = Math.max(spellCost(state.build.weapon, config, state.build), spellCost(action.weapon, config, state.build), tuning.mpGain, config.dodge.mpGain + 1)
       player.mp = Math.min(config.player.maxMp, player.mp + gain)
       player.instantFrames = config.magic.instantFrames
       if (enemy.action.phase !== 'vulnerable') enemy.action = { phase: 'parried', elapsed: 0 }
@@ -357,16 +400,21 @@ function receiveAttack(state: CombatState, config: GameConfig, move: BossMove, s
     }
   }
 
-  const damage = shot?.damage ?? config.enemy.moves[move].damage
+  const damage = shot?.damage ?? (move === 'shadow' ? config.enemy.phaseTwo.shadow.damage : config.enemy.moves[move].damage)
+  hurtPlayer(state, config, damage, attack.name)
+}
+
+function hurtPlayer(state: CombatState, config: GameConfig, damage: number, attackName: string): void {
+  const { player } = state
   if (config.debug.invincible || damage === 0) return
   player.hp = Math.max(0, player.hp - damage)
   impact(state, config, 'received', 'player')
-  if (action?.kind === 'potion' && action.phase === 'windup') {
+  if (player.action?.kind === 'potion' && player.action.phase === 'windup') {
     player.action = null
     player.queued = null
     notice(state, config, '受击，喝药被打断')
   } else {
-    notice(state, config, `受到${bossMoves[move].name}`)
+    notice(state, config, `受到${attackName}`)
   }
 }
 
@@ -379,9 +427,35 @@ function fireBossMove(state: CombatState, config: GameConfig, move: BossMove, fa
   }
   const area = bossArea(position, move, facing, config)
   const target = { center: player.position, radius: config.player.radius }
+  if (move === 'chant' && enemy.stage === 2 && enemy.action.phase === 'impact' && enemy.action.elapsed === 0) {
+    const { durationFrames, intervalFrames } = config.enemy.phaseTwo.zone
+    state.threats.push({ kind: 'zone', position, remaining: durationFrames, nextPulse: intervalFrames })
+  }
   const hit = 'facing' in area ? sectorOverlapsCircle(area, target) : circlesOverlap(area, target)
   if (hit) receiveAttack(state, config, move, position)
   return hit
+}
+
+function tickBossThreats(state: CombatState, config: GameConfig): void {
+  state.threats = state.threats.filter((threat) => {
+    if (state.player.hp === 0) return false
+    const area = threatArea(threat, config)
+    const target = { center: state.player.position, radius: config.player.radius }
+    threat.remaining--
+    if (threat.kind === 'shadow') {
+      if (threat.remaining > 0) return true
+      if ('facing' in area && sectorOverlapsCircle(area, target)) receiveAttack(state, config, 'shadow', threat.position)
+      return false
+    }
+    if (--threat.nextPulse === 0) {
+      const { damage, intervalFrames } = config.enemy.phaseTwo.zone
+      threat.nextPulse = intervalFrames
+      if (circlesOverlap(area, target) && !dodgeInvulnerable(state.player.action, config)) {
+        hurtPlayer(state, config, damage, phaseTwoAttacks.zone.name)
+      }
+    }
+    return threat.remaining > 0
+  })
 }
 
 function tickProjectiles(state: CombatState, config: GameConfig, bounds: Vec2): void {
@@ -411,6 +485,7 @@ function tickProjectiles(state: CombatState, config: GameConfig, bounds: Vec2): 
           damagePosture(state, shot.postureDamage, config)
           break
       }
+      if (enterBossPhaseTwo(state, config)) break
       if (!(shot.kind === 'weapon' && shot.weapon === 'staff' && shot.action === 'charge')) continue
       shot.contacted = true
     }
@@ -421,19 +496,22 @@ function tickProjectiles(state: CombatState, config: GameConfig, bounds: Vec2): 
   }
 }
 
+function endCombat(state: CombatState): void {
+  state.player.action = null
+  state.player.queued = null
+  state.player.instantFrames = 0
+  state.hitstop = 0
+  state.projectiles.length = 0
+  state.delayed.length = 0
+  state.threats.length = 0
+}
+
 export function stepCombat(state: CombatState, input: CombatInput, config: GameConfig): void {
   const { player, enemy } = state
   state.events.length = 0
-  if (player.hp === 0 || enemy.hp === 0) {
-    player.action = null
-    player.queued = null
-    player.instantFrames = 0
-    state.hitstop = 0
-    state.projectiles.length = 0
-    state.delayed.length = 0
-    return
-  }
+  if (player.hp === 0 || enemy.hp === 0) return endCombat(state)
 
+  enterBossPhaseTwo(state, config)
   captureInput(player, input, config)
   if (state.hitstop > 0) {
     state.hitstop--
@@ -441,7 +519,7 @@ export function stepCombat(state: CombatState, input: CombatInput, config: GameC
   }
 
   const bounds = arenaSize(config)
-  player.hp = Math.min(player.hp, config.player.maxHp)
+  player.hp = Math.min(player.hp, deathMarkStats(state.deathMarks, config).maxHp)
   player.stamina = Math.min(player.stamina, config.player.maxStamina)
   player.mp = Math.min(player.mp, config.player.maxMp)
   enemy.hp = Math.min(enemy.hp, config.enemy.maxHp)
@@ -461,16 +539,25 @@ export function stepCombat(state: CombatState, input: CombatInput, config: GameC
 
   if (player.instantFrames > 0) player.instantFrames--
   if (enemy.mark && --enemy.mark.remaining <= 0) enemy.mark = null
-  tickDelayedEffects(state, config)
   const enemyAction = enemy.action
+  tickDelayedEffects(state, config)
+  enterBossPhaseTwo(state, config)
   if (enemy.hp > 0) resolvePlayerAction(state, config)
-  if (enemy.hp > 0 && enemy.action === enemyAction) {
+  enterBossPhaseTwo(state, config)
+  if (enemy.hp > 0 && !config.debug.enemyPaused) tickBossThreats(state, config)
+  if (player.hp > 0 && enemy.hp > 0 && enemy.action === enemyAction) {
     const frostScale = enemy.mark?.spell === 'frost' ? config.spells.frost.slowScale : 1
     const step = { x: player.position.x - beforeMove.x, y: player.position.y - beforeMove.y }
     stepBoss(enemy, { position: player.position, step }, frostScale, config, (delta) => {
       moveBody(enemy, delta, bounds, config.enemy.radius, { center: player.position, radius: config.player.radius }, false)
     }, (move, facing) => fireBossMove(state, config, move, facing))
+    if (enemy.stage === 2 && enemyAction.phase === 'impact' && enemy.action.phase === 'recovery'
+      && (enemyAction.move === 'arc' || enemyAction.move === 'dash')) {
+      state.threats.push({ kind: 'shadow', position: enemy.position, facing: enemyAction.facing, remaining: config.enemy.phaseTwo.shadow.delayFrames })
+    }
   }
   tickProjectiles(state, config, bounds)
+  if (player.hp === 0 || enemy.hp === 0) return endCombat(state)
+  enterBossPhaseTwo(state, config)
   if (player.action) player.action.frame++
 }

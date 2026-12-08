@@ -80,6 +80,7 @@ function runTrial(build: Build, seed: number) {
     for (const event of state.events) events.add(event.kind)
   }
   expect(state.enemy.hp).toBe(0)
+  expect(state.enemy.stage).toBe(2)
   expect(state.player.hp).toBeGreaterThan(0)
   expect(events).toContain('attack')
   expect(events).toContain('parry')

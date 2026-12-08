@@ -1,14 +1,14 @@
 import './ui/style.css'
 import { createConfig } from './game/config/combat'
-import { createCombat, setBuild, stepCombat } from './game/core/combat'
+import { jumpToBossPhaseTwo, setBuild } from './game/core/combat'
 import type { CombatEvent } from './game/core/combat'
-import type { Build } from './game/core/build'
 import { createFixedStep } from './game/core/fixed-step'
+import { Run } from './game/core/run'
 import { createCanvasRenderer } from './game/render/canvas'
 import { createDebugPane } from './ui/debug-pane'
 import { createHud } from './ui/hud'
 import { bindInput } from './ui/input'
-import { bindBuildScreen } from './ui/build-screen'
+import { bindBuildScreen, buildSummary } from './ui/build-screen'
 
 function element<T extends HTMLElement>(id: string): T {
   const result = document.getElementById(id)
@@ -26,20 +26,24 @@ const actions = element('battle-actions')
 const controls = element('controls')
 const result = element('battle-result')
 const resultTitle = element('result-title')
+const retry = element('retry')
+const newRun = element('new-run')
 const config = createConfig()
 const renderer = createCanvasRenderer(canvas, stage)
 const input = bindInput(canvas, renderer.toWorld)
 const updateHud = createHud({
   status: element('status'), overlay: element('state-overlay'), view: element('view-size'), potions: element('potions'), instant: element('instant-cast'),
   weapon: element('equipped-weapon'), spell: element('equipped-spell'), slots: element('equipped-engravings'), mark: element('boss-mark'),
+  deathMarks: element('death-marks'), damageBonus: element('damage-bonus'), bossStage: element('boss-stage'),
+  threats: element('boss-threats'),
 })
-let combat = createCombat(config)
-let fighting = false
+const run = new Run(config)
 let previousFrame: number | undefined
 const effects: CombatEvent[] = []
 const simulation = createFixedStep(() => {
-  stepCombat(combat, input.sample(), config)
-  effects.push(...combat.events)
+  if (run.screen.kind !== 'battle') return
+  run.step(input.sample())
+  effects.push(...run.combat.events)
 })
 
 function resetClock() {
@@ -50,45 +54,71 @@ function resetClock() {
 }
 
 function draw(elapsedSeconds: number, snapCamera = false) {
-  renderer.draw(combat, config, effects, elapsedSeconds, snapCamera)
+  renderer.draw(run.combat, config, effects, elapsedSeconds, snapCamera)
   effects.length = 0
-  updateHud(combat, config, renderer.viewLabel())
-  if (result.hidden && (combat.enemy.hp === 0 || combat.player.hp === 0)) {
-    resultTitle.textContent = combat.enemy.hp === 0 ? '第一阶段试炼胜利' : '试炼失败'
-    result.hidden = false
-    resultTitle.focus({ preventScroll: true })
-  }
+  updateHud(run.combat, config, renderer.viewLabel())
 }
 
-const syncDebugBuild = createDebugPane(pane, config, (build) => setBuild(combat, build))
-const selectOpeningBuild = bindBuildScreen(element<HTMLFormElement>('build-form'), startFight)
-selectOpeningBuild(combat.build)
+const syncDebug = createDebugPane(pane, config, {
+  changeBuild: (build) => setBuild(run.combat, build),
+  setMarks: (marks) => run.practiceMarks(marks),
+  jumpToPhaseTwo: () => jumpToBossPhaseTwo(run.combat, config),
+})
+const selectBuild = bindBuildScreen(element<HTMLFormElement>('build-form'), config, (loadout, engraving, replace) => {
+  if (run.screen.kind === 'opening' && engraving) run.start({ ...loadout, engravings: [engraving] })
+  else if (!run.evolve(loadout, engraving, replace)) return
+  showBattle()
+})
+selectBuild(run.combat.build, 0)
 
-function startFight(build: Build) {
-  combat = createCombat(config, build)
-  fighting = true
+function showBattle() {
   opening.hidden = true
   battlefield.hidden = false
   actions.hidden = false
   controls.hidden = false
   result.hidden = true
-  syncDebugBuild(combat.build)
+  syncDebug(run.combat.build, run.combat.deathMarks)
   resetClock()
   draw(0, true)
   canvas.focus({ preventScroll: true })
 }
 
-function openBuildScreen() {
-  fighting = false
-  selectOpeningBuild(combat.build)
+function closeDebug() {
   pane.hidden = true
   toggle.setAttribute('aria-expanded', 'false')
+}
+
+function openBuildScreen() {
+  const evolutions = run.screen.kind === 'evolution' ? run.screen.choices : undefined
+  selectBuild(run.combat.build, run.combat.deathMarks, evolutions)
+  closeDebug()
   opening.hidden = false
   battlefield.hidden = true
   actions.hidden = true
   controls.hidden = true
   resetClock()
-  opening.querySelector<HTMLInputElement>('input:checked')?.focus({ preventScroll: true })
+  const target = evolutions ? '#evolution-options input' : '#weapon-options input:checked'
+  opening.querySelector<HTMLInputElement>(target)?.focus({ preventScroll: true })
+  window.scrollTo(0, 0)
+}
+
+function showResult() {
+  const collapse = run.screen.kind === 'collapse'
+  closeDebug()
+  actions.hidden = true
+  resultTitle.textContent = collapse ? '第十三次死亡 · 轮回崩坏' : '十二刻痕的魔女 · 胜利'
+  element('result-deaths').textContent = `本轮死亡 ${run.deaths} 次`
+  element('result-build').textContent = buildSummary(run.combat.build)
+  newRun.textContent = collapse ? '确认并重新选配' : '开启新轮回'
+  retry.hidden = collapse
+  result.hidden = false
+  resultTitle.focus({ preventScroll: true })
+  resetClock()
+}
+
+function showOutcome() {
+  if (run.screen.kind === 'evolution') openBuildScreen()
+  if (run.screen.kind === 'victory' || run.screen.kind === 'collapse') showResult()
 }
 
 function toggleDebug() {
@@ -99,22 +129,29 @@ function toggleDebug() {
 
 toggle.addEventListener('click', toggleDebug)
 window.addEventListener('keydown', (event) => {
-  if (!fighting || event.code !== 'F1') return
+  if (run.screen.kind !== 'battle' || event.code !== 'F1') return
   event.preventDefault()
   if (!event.repeat) toggleDebug()
 })
-element('reset').addEventListener('click', () => startFight(combat.build))
-element('retry').addEventListener('click', () => startFight(combat.build))
-element('change-build').addEventListener('click', openBuildScreen)
-element('result-build').addEventListener('click', openBuildScreen)
+function retryBattle() {
+  run.retry()
+  showBattle()
+}
+element('reset').addEventListener('click', retryBattle)
+retry.addEventListener('click', retryBattle)
+newRun.addEventListener('click', () => {
+  run.reset()
+  openBuildScreen()
+})
 document.addEventListener('visibilitychange', resetClock)
 
 function frame(now: number) {
-  if (fighting) {
+  if (run.screen.kind === 'battle') {
     const elapsed = previousFrame === undefined ? 0 : (now - previousFrame) / 1000
     previousFrame = now
     simulation.advance(elapsed)
     draw(elapsed)
+    showOutcome()
   }
   requestAnimationFrame(frame)
 }

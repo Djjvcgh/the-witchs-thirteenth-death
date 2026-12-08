@@ -5,11 +5,15 @@ import { STEP_SECONDS } from './fixed-step'
 import { angleTo, direction } from './geometry'
 import type { Circle, Sector, Vec2 } from './geometry'
 
-type Attacking = { move: BossMove; facing: number; elapsed: number; contacted: boolean }
+type Attacking = { move: BossMove; facing: number; elapsed: number; contacted: boolean; combo?: true }
 type Target = { position: Vec2; step: Vec2 }
 
+export type BossThreat =
+  | { kind: 'shadow'; position: Vec2; facing: number; remaining: number }
+  | { kind: 'zone'; position: Vec2; remaining: number; nextPulse: number }
+
 export type BossAction =
-  | { phase: 'idle' | 'parried' | 'vulnerable'; elapsed: number }
+  | { phase: 'idle' | 'parried' | 'vulnerable' | 'transition'; elapsed: number }
   | (Attacking & { phase: 'windup' | 'impact' | 'recovery' })
 
 export function chooseBossMove(distance: number, sample: number, config: GameConfig): BossMove {
@@ -34,6 +38,20 @@ export function bossActiveFrames(move: BossMove, config: GameConfig): number {
   if (move !== 'volley') return config.enemy.moves[move].activeFrames
   const volley = config.enemy.moves.volley
   return (volley.shots - 1) * volley.intervalFrames + 1
+}
+
+export function bossWindupFrames(action: Attacking, config: GameConfig): number {
+  return action.combo ? config.enemy.phaseTwo.combo.windupFrames : config.enemy.moves[action.move].windupFrames
+}
+
+export function phaseTwoThreshold(config: GameConfig): number {
+  return config.enemy.maxHp * config.enemy.phaseTwo.thresholdPercent / 100
+}
+
+export function threatArea(threat: BossThreat, config: GameConfig): Circle | Sector {
+  const { radius } = config.enemy.phaseTwo[threat.kind]
+  return threat.kind === 'zone' ? { center: threat.position, radius }
+    : { center: threat.position, radius, facing: threat.facing, angleDegrees: config.enemy.phaseTwo.shadow.angleDegrees }
 }
 
 function volleyFacing(origin: Vec2, target: Target, facing: number, config: GameConfig): number {
@@ -66,12 +84,12 @@ function advanceImpact(
 }
 
 export function stepBoss(
-  enemy: { action: BossAction; position: Vec2; posture: number; rng: number }, target: Target,
+  enemy: { action: BossAction; position: Vec2; posture: number; rng: number; stage: 1 | 2 }, target: Target,
   frostScale: number, config: GameConfig, moveBoss: (delta: Vec2) => void, strike: (move: BossMove, facing: number) => boolean,
 ): void {
   const action = enemy.action
   const playerPosition = target.position
-  if (config.debug.enemyPaused && action.phase !== 'parried' && action.phase !== 'vulnerable') return
+  if (config.debug.enemyPaused && action.phase !== 'parried' && action.phase !== 'vulnerable' && action.phase !== 'transition') return
   const tuning = config.enemy
   action.elapsed++
   switch (action.phase) {
@@ -98,7 +116,7 @@ export function stepBoss(
           ? volleyFacing(enemy.position, target, action.facing, config)
           : angleTo(enemy.position, playerPosition, action.facing)
       }
-      if (action.elapsed < move.windupFrames) return
+      if (action.elapsed < bossWindupFrames(action, config)) return
       const impact = { ...action, phase: 'impact' as const, elapsed: 0 }
       enemy.action = impact
       advanceImpact(impact, target, enemy.position, frostScale, config, moveBoss, strike)
@@ -106,13 +124,20 @@ export function stepBoss(
     }
     case 'impact':
       if (action.elapsed >= bossActiveFrames(action.move, config)) {
-        enemy.action = { ...action, phase: 'recovery', elapsed: 0 }
+        enemy.action = enemy.stage === 2 && action.move === 'volley'
+          ? { phase: 'windup', move: 'cleave', combo: true, facing: angleTo(enemy.position, playerPosition, action.facing), elapsed: 0, contacted: false }
+          : { ...action, phase: 'recovery', elapsed: 0 }
       } else {
         advanceImpact(action, target, enemy.position, frostScale, config, moveBoss, strike)
       }
       break
-    case 'recovery':
-      if (action.elapsed >= tuning.moves[action.move].recoveryFrames) enemy.action = { phase: 'idle', elapsed: 0 }
+    case 'recovery': {
+      const recovery = action.combo ? tuning.phaseTwo.combo.recoveryFrames : tuning.moves[action.move].recoveryFrames
+      if (action.elapsed >= recovery) enemy.action = { phase: 'idle', elapsed: 0 }
+      break
+    }
+    case 'transition':
+      if (action.elapsed >= tuning.phaseTwo.transitionFrames) enemy.action = { phase: 'idle', elapsed: 0 }
       break
     case 'parried':
       if (action.elapsed >= tuning.parriedFrames) enemy.action = { phase: 'idle', elapsed: 0 }

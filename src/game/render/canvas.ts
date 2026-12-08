@@ -2,7 +2,7 @@ import { TICK_HZ } from '../config/combat'
 import type { GameConfig } from '../config/combat'
 import { spells } from '../config/arsenal'
 import { bossMoves } from '../config/boss'
-import { bossArea } from '../core/boss'
+import { bossArea, bossWindupFrames, threatArea } from '../core/boss'
 import { arenaSize, playerSector, viewportSize } from '../core/combat'
 import type { CombatEvent, CombatState } from '../core/combat'
 import { clamp, direction, halfAngle } from '../core/geometry'
@@ -117,7 +117,7 @@ function drawBossTell(ctx: CanvasRenderingContext2D, enemy: CombatState['enemy']
   const { move, facing } = action
   const color = colors[bossMoves[move].signal]
   const winding = action.phase === 'windup'
-  const progress = clamp(action.elapsed / config.enemy.moves[move].windupFrames, 0, 1)
+  const progress = clamp(action.elapsed / bossWindupFrames(action, config), 0, 1)
   if (move === 'volley') {
     if (winding) drawLane(ctx, position, facing, config.enemy.moves.volley.range, config.enemy.moves.volley.radius, color)
     drawRing(ctx, position, config.enemy.radius + 5 + progress * 5, color, 0.9, 2)
@@ -298,11 +298,12 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
       }
 
       const view = viewportSize(config)
-      if (canvas.width !== view.x || canvas.height !== view.y) {
+      const viewChanged = canvas.width !== view.x || canvas.height !== view.y
+      if (viewChanged) {
         canvas.width = view.x
         canvas.height = view.y
-        resize()
       }
+      if (viewChanged || snapCamera) resize()
       const bounds = arenaSize(config)
       const { player, enemy } = state
       const follow = snapCamera ? 1 : 1 - Math.exp(-config.camera.followRate * elapsed)
@@ -327,6 +328,26 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
       drawGround(ctx, bounds)
 
       const action = enemy.action
+      for (const threat of state.threats) {
+        const area = threatArea(threat, config)
+        if (threat.kind === 'zone') {
+          const { intervalFrames, durationFrames } = config.enemy.phaseTwo.zone
+          const pulse = clamp(1 - threat.nextPulse / intervalFrames, 0, 1)
+          drawArea(ctx, area, '#ba70f1', 0.22 + pulse * 0.16)
+          drawRing(ctx, threat.position, area.radius * (0.25 + pulse * 0.64), '#d3a1ff', 0.6)
+          drawRing(ctx, threat.position, area.radius * clamp(threat.remaining / durationFrames, 0, 1), '#a95be5', 0.5)
+        } else {
+          const pressure = clamp(1 - threat.remaining / config.enemy.phaseTwo.shadow.delayFrames, 0, 1)
+          drawArea(ctx, area, '#ff779d', 0.12 + pressure * 0.42, true)
+          drawActor(ctx, threat.position, threat.facing, config.enemy.radius, '#f4a4d2', '#5b4168')
+          drawRing(ctx, threat.position, config.enemy.radius + 4 + pressure * 8, '#ff8abf', 0.8)
+        }
+      }
+      if (action.phase === 'transition') {
+        const progress = action.elapsed / config.enemy.phaseTwo.transitionFrames
+        drawRing(ctx, enemy.position, config.enemy.radius + 12 + 48 * progress, '#e9a3fb', 1 - progress * 0.6, 2)
+        drawRing(ctx, enemy.position, config.enemy.radius + 7, '#ffd6ff', 0.9, 2)
+      }
       const telegraph = 'move' in action && action.phase !== 'recovery' && enemy.hp > 0 && player.hp > 0
       if (telegraph) drawBossTell(ctx, enemy, config)
 
@@ -339,7 +360,7 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
         drawImpact(ctx, flash, config[flash.target].radius)
       }
       for (const pending of state.delayed) {
-        if (pending.kind === 'echo') drawRing(ctx, pending.position, config.engravings.echo.radius, '#ffb687', 0.46)
+        if (pending.kind === 'echo') drawRing(ctx, pending.position, pending.radius, '#ffb687', 0.46)
         else drawActor(ctx, pending.position, 0, config.player.radius, '#b989ee', '#4a3764')
       }
 
@@ -348,7 +369,7 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
         const downed = enemy.hp === 0 || action.phase === 'vulnerable'
         const flash = flashes.some((event) => event.target === 'enemy' && event.remaining > event.lifetime / 2)
         const light = flash ? '#fff3ff' : downed ? '#f2c291' : telegraph ? colors[bossMoves[action.move].signal]
-          : action.phase === 'parried' ? '#a0dbf5' : '#caa2dc'
+          : action.phase === 'parried' ? '#a0dbf5' : enemy.stage === 2 ? '#f3a5d3' : '#caa2dc'
         drawActor(ctx, enemy.position, telegraph ? action.facing : Math.PI, config.enemy.radius, light, downed ? '#765b76' : '#624575', downed)
         if (!downed) {
           const x = Math.round(enemy.position.x)

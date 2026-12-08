@@ -18,6 +18,15 @@ export const engravings = {
   sunder: { name: '碎甲', detail: '蓄力命中额外削架势。' },
 } as const
 
+export const mutations = {
+  thunder: { detail: '完美弹反的电击范围更广，伤害和削架势更高。', cost: '弹反失败时额外消耗精力。' },
+  shadow: { detail: '精准闪避留下两道更强的延迟追击。', cost: '每次闪避额外消耗精力。' },
+  crimson: { detail: '月蚀魔剑命中时恢复更多生命。', cost: '血瓶回复量降低。' },
+  mana: { detail: '武器命中时恢复更多魔力。', cost: '主动施法额外消耗魔力。' },
+  echo: { detail: '回响爆炸范围更广、伤害更高。', cost: '主动施法的后摇延长，瞬时咏唱也受影响。' },
+  sunder: { detail: '蓄力命中时大幅削减架势。', cost: '蓄力出招额外消耗精力。' },
+} as const satisfies Record<keyof typeof engravings, { detail: string; cost: string }>
+
 export type WeaponId = keyof typeof weapons
 export type SpellId = keyof typeof spells
 export type EngravingId = keyof typeof engravings
@@ -59,6 +68,14 @@ export function createArsenal() {
       mana: { gain: 8 },
       echo: { delayFrames: 33, radius: 30, damage: 18 },
       sunder: { postureDamage: 24 },
+    },
+    mutations: {
+      thunder: { radius: 124, damage: 26, postureDamage: 46, extraParryCost: 12 },
+      shadow: { delayFrames: 25, secondDelayFrames: 46, range: 145, damage: 22, extraDodgeCost: 8 },
+      crimson: { heal: 9, potionHealScale: 0.55 },
+      mana: { gain: 17, extraMpCost: 8 },
+      echo: { delayFrames: 33, radius: 49, damage: 32, extraRecoveryFrames: 15 },
+      sunder: { postureDamage: 48, extraChargeCost: 12 },
     },
   }
 }

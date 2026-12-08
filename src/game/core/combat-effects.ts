@@ -1,11 +1,14 @@
 import { spells } from '../config/arsenal'
 import type { SpellId, WeaponId } from '../config/arsenal'
 import type { GameConfig } from '../config/combat'
+import { phaseTwoThreshold } from './boss'
+import { engravingTuning } from './build'
 import type { CombatEvent, CombatState } from './combat'
+import { deathMarkStats } from './death-marks'
 import { angleTo, circlesOverlap, direction } from './geometry'
 import type { Vec2 } from './geometry'
 
-export type DelayedEffect = { kind: 'echo' | 'shadow'; position: Vec2; remaining: number }
+export type DelayedEffect = { kind: 'echo' | 'shadow'; position: Vec2; remaining: number; radius: number; damage: number }
 export type SynergyEffect = 'fireBurst' | 'frostShatter' | 'lightningStrike' | 'thunder' | 'echo' | 'shadow' | 'reflection'
 
 export function notice(state: CombatState, config: GameConfig, text: string): void {
@@ -28,13 +31,16 @@ export function impact(state: CombatState, config: GameConfig, kind: keyof GameC
 
 export function damageBoss(state: CombatState, amount: number, config: GameConfig): void {
   const { enemy } = state
+  if (enemy.hp === 0 || enemy.action.phase === 'transition') return
   const multiplier = enemy.action.phase === 'vulnerable' ? config.enemy.vulnerability : 1
-  enemy.hp = Math.max(0, enemy.hp - amount * multiplier)
+  // Preserve the phase change even if a single hit would empty the first health bar.
+  const minimum = enemy.stage === 1 ? Math.min(1, phaseTwoThreshold(config) / 2, enemy.hp) : 0
+  enemy.hp = Math.max(minimum, enemy.hp - amount * multiplier * deathMarkStats(state.deathMarks, config).damageScale)
 }
 
 export function damagePosture(state: CombatState, amount: number, config: GameConfig): void {
   const { enemy } = state
-  if (enemy.action.phase === 'vulnerable') return
+  if (enemy.action.phase === 'vulnerable' || enemy.action.phase === 'transition') return
   enemy.posture = Math.max(0, enemy.posture - amount)
   if (enemy.posture === 0 && enemy.hp > 0) {
     enemy.action = { phase: 'vulnerable', elapsed: 0 }
@@ -48,6 +54,7 @@ export function effect(state: CombatState, kind: SynergyEffect, position = state
 
 export function weaponHit(state: CombatState, config: GameConfig, weapon: WeaponId, action: 'attack' | 'charge', damage: number): void {
   const { enemy, player, build } = state
+  if (enemy.action.phase === 'transition') return
   const tuning = config.weapons[weapon]
   const equipped = build.engravings
   let posture = action === 'charge' ? tuning.charge.postureDamage : 0
@@ -65,11 +72,11 @@ export function weaponHit(state: CombatState, config: GameConfig, weapon: Weapon
     label += ' · 冰霜粉碎'
   }
 
-  if (action === 'charge' && equipped.includes('sunder')) posture += config.engravings.sunder.postureDamage
+  if (action === 'charge' && equipped.includes('sunder')) posture += engravingTuning('sunder', build, config).postureDamage
   if (weapon === 'sword' && equipped.includes('crimson')) {
-    player.hp = Math.min(config.player.maxHp, player.hp + config.engravings.crimson.heal)
+    player.hp = Math.min(deathMarkStats(state.deathMarks, config).maxHp, player.hp + engravingTuning('crimson', build, config).heal)
   }
-  const extraMana = equipped.includes('mana') ? config.engravings.mana.gain : 0
+  const extraMana = equipped.includes('mana') ? engravingTuning('mana', build, config).gain : 0
   player.mp = Math.min(config.player.maxMp, player.mp + tuning[action].mpGain + extraMana)
   damageBoss(state, damage, config)
   impact(state, config, action, 'enemy')
@@ -78,6 +85,7 @@ export function weaponHit(state: CombatState, config: GameConfig, weapon: Weapon
 }
 
 export function spellHit(state: CombatState, config: GameConfig, spell: SpellId, damage: number, instant: boolean): void {
+  if (state.enemy.action.phase === 'transition') return
   damageBoss(state, damage, config)
   state.enemy.mark = { spell, remaining: config.spells[spell].markFrames }
   impact(state, config, 'magic', 'enemy')
@@ -96,7 +104,7 @@ export function defenseSynergy(state: CombatState, config: GameConfig, defense: 
   }
 
   if (defense === 'parry' && equipped.includes('thunder')) {
-    const thunder = config.engravings.thunder
+    const thunder = engravingTuning('thunder', build, config)
     effect(state, 'thunder', player.position, thunder.radius)
     if (circlesOverlap({ center: player.position, radius: thunder.radius }, { center: enemy.position, radius: config.enemy.radius })) {
       damageBoss(state, thunder.damage, config)
@@ -105,7 +113,12 @@ export function defenseSynergy(state: CombatState, config: GameConfig, defense: 
     }
   }
   if (defense === 'dodge' && equipped.includes('shadow')) {
-    state.delayed.push({ kind: 'shadow', position: player.position, remaining: config.engravings.shadow.delayFrames })
+    const { delayFrames, range, damage } = engravingTuning('shadow', build, config)
+    const shadow = { kind: 'shadow' as const, position: player.position, remaining: delayFrames, radius: range, damage }
+    state.delayed.push(shadow)
+    if (build.mutations?.includes('shadow')) {
+      state.delayed.push({ ...shadow, remaining: config.mutations.shadow.secondDelayFrames })
+    }
   }
   notice(state, config, `${label} · 瞬时咏唱就绪`)
   return posture
@@ -115,13 +128,12 @@ export function tickDelayedEffects(state: CombatState, config: GameConfig): void
   const { enemy } = state
   state.delayed = state.delayed.filter((pending) => {
     if (--pending.remaining > 0) return true
-    if (enemy.hp === 0) return false
-    const tuning = config.engravings[pending.kind]
-    const radius = 'range' in tuning ? tuning.range : tuning.radius
+    if (enemy.hp === 0 || enemy.action.phase === 'transition') return false
+    const { radius } = pending
     const hit = circlesOverlap({ center: pending.position, radius }, { center: enemy.position, radius: config.enemy.radius })
     if (pending.kind === 'echo') effect(state, 'echo', pending.position, radius)
     if (hit) {
-      damageBoss(state, tuning.damage, config)
+      damageBoss(state, pending.damage, config)
       if (pending.kind === 'shadow') effect(state, 'shadow', enemy.position, undefined, pending.position)
       notice(state, config, pending.kind === 'echo' ? '回响爆炸命中' : '残影追击命中')
     }

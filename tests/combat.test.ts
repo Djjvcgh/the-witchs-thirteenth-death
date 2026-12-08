@@ -264,6 +264,7 @@ describe('施法、易伤与血瓶', () => {
   test('架势归零打断前兆，易伤放大斩击与魔法，倒地结束回满架势', () => {
     const { enemy, config, tick, charge, tap, untilFree } = practice()
     config.debug.enemyPaused = false
+    config.enemy.phaseTwo.thresholdPercent = 0
     config.enemy.moves.arc.windupFrames = 160
     enemy.posture = 40
     tick({}, config.enemy.idleFrames)

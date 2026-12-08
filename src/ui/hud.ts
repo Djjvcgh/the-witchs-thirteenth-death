@@ -1,10 +1,13 @@
-import { ENGRAVING_SLOTS, engravings, spells, weapons } from '../game/config/arsenal'
+import { ENGRAVING_SLOTS, spells, weapons } from '../game/config/arsenal'
 import { bossMoves } from '../game/config/boss'
 import { TICK_HZ } from '../game/config/combat'
 import type { GameConfig } from '../game/config/combat'
+import { MAX_DEATH_MARKS } from '../game/config/run'
 import type { Build } from '../game/core/build'
 import type { CombatState } from '../game/core/combat'
+import { deathMarkStats } from '../game/core/death-marks'
 import { canCancelAttack, chargeReady, dodgeInvulnerable, perfectDodge, perfectParry, phaseFrames } from '../game/core/player-action'
+import { engravingName } from './build-screen'
 
 function setText(element: Element, value: string) {
   if (element.textContent !== value) element.textContent = value
@@ -12,7 +15,7 @@ function setText(element: Element, value: string) {
 
 const moveNames = { attack: '普攻', dodge: '闪避', parry: '弹反', magic: '施法', potion: '喝药' }
 const phaseNames = { windup: '前摇', active: '判定', recovery: '后摇' }
-const enemyPhases = { idle: '待机', windup: '前兆', impact: '出招', recovery: '收招', parried: '被弹硬直', vulnerable: '架势崩溃' }
+const enemyPhases = { idle: '待机', windup: '前兆', impact: '出招', recovery: '收招', parried: '被弹硬直', vulnerable: '架势崩溃', transition: '转阶段' }
 
 function seconds(frames: number): string {
   return `${(Math.max(0, frames) / TICK_HZ).toFixed(1)} 秒`
@@ -21,6 +24,7 @@ function seconds(frames: number): string {
 export function createHud(elements: {
   status: HTMLElement; overlay: HTMLElement; view: HTMLElement; potions: HTMLElement; instant: HTMLElement;
   weapon: HTMLElement; spell: HTMLElement; slots: HTMLElement; mark: HTMLElement;
+  deathMarks: HTMLElement; damageBonus: HTMLElement; bossStage: HTMLElement; threats: HTMLElement;
 }) {
   const { status, overlay, view, potions, instant, weapon, spell, slots, mark } = elements
   let shownBuild: Build | undefined
@@ -45,7 +49,8 @@ export function createHud(elements: {
       slotItems.forEach((slot, index) => {
         const engraving = state.build.engravings[index]
         slot.classList.toggle('empty', !engraving)
-        setText(slot, engraving ? engravings[engraving].name : '空槽')
+        slot.classList.toggle('mutated', Boolean(engraving && state.build.mutations?.includes(engraving)))
+        setText(slot, engraving ? engravingName(engraving, state.build) : '空槽')
       })
     }
     const activeMark = enemy.hp > 0 ? enemy.mark : null
@@ -57,8 +62,15 @@ export function createHud(elements: {
       delete mark.dataset.element
       setText(mark, '无元素印记')
     }
+    const { maxHp, damageBonusPercent } = deathMarkStats(state.deathMarks, config)
+    setText(elements.deathMarks, `死痕 ${state.deathMarks} / ${MAX_DEATH_MARKS}`)
+    setText(elements.damageBonus, `全伤害 +${Number(damageBonusPercent.toFixed(2))}%`)
+    setText(elements.bossStage, enemy.stage === 2 ? '第二阶段' : '第一阶段')
+    elements.bossStage.classList.toggle('mutated', enemy.stage === 2)
+    const hpWidth = `${maxHp / config.player.maxHp * 100}%`
+    if (meters[0].bar.style.width !== hpWidth) meters[0].bar.style.width = hpWidth
     const resources = [
-      [player.hp, config.player.maxHp],
+      [player.hp, maxHp],
       [player.stamina, config.player.maxStamina],
       [player.mp, config.player.maxMp],
       [enemy.hp, config.enemy.maxHp],
@@ -68,7 +80,8 @@ export function createHud(elements: {
       const [value, max] = resources[index]
       if (bar.max !== max) bar.max = max
       if (bar.value !== value) bar.value = value
-      setText(label, `${Math.floor(value)} / ${max}`)
+      const shown = index === 0 ? Number(value.toFixed(2)) : Math.floor(value)
+      setText(label, `${shown} / ${Number(max.toFixed(2))}`)
     })
 
     setText(potions, `${player.potions} 口`)
@@ -78,11 +91,19 @@ export function createHud(elements: {
     const action = enemy.action
     const phase = enemyPhases[action.phase]
     const attack = 'move' in action ? bossMoves[action.move] : null
-    const move = attack ? `${attack.name} · ${attack.signal === 'blue' ? '冷蓝可弹反' : '绯红仅可闪避'}` : ''
+    const signal = attack?.signal === 'blue' ? '冷蓝可弹反' : '绯红仅可闪避'
+    const move = 'move' in action && attack
+      ? `${action.combo ? '红蓝连击 · ' : ''}${attack.name}${action.phase === 'recovery' ? '' : ` · ${signal}`}` : ''
+    const threats = []
+    if (state.threats.some(({ kind }) => kind === 'shadow')) threats.push('残影追斩 · 绯红仅可闪避')
+    if (state.threats.some(({ kind }) => kind === 'zone')) threats.push('侵蚀禁区 · 持续伤害')
+    elements.threats.hidden = threats.length === 0
+    setText(elements.threats, threats.join(' / '))
     const playerAction = player.action
     const charging = chargeReady(playerAction, config)
-    if (player.hp === 0) setText(status, '生命耗尽，重置试炼可继续')
-    else if (enemy.hp === 0) setText(status, '第一阶段试炼胜利')
+    if (player.hp === 0) setText(status, '生命耗尽')
+    else if (enemy.hp === 0) setText(status, '十二刻痕的魔女已击败')
+    else if (action.phase === 'transition') setText(status, '十二刻痕的魔女进入第二阶段')
     else if (charging) setText(status, '蓄力就绪，松开左键出招')
     else if (action.phase === 'vulnerable') setText(status, `敌人倒地易伤 ${seconds(config.enemy.vulnerableFrames - action.elapsed)} · ${config.enemy.vulnerability}× 伤害`)
     else if (state.notice) setText(status, state.notice.text)

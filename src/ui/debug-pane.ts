@@ -5,6 +5,7 @@ import type { EngravingId } from '../game/config/arsenal'
 import { bossMoveIds, bossMoves } from '../game/config/boss'
 import type { BossMode } from '../game/config/boss'
 import type { GameConfig } from '../game/config/combat'
+import { MAX_DEATH_MARKS } from '../game/config/run'
 import { defaultBuild, normalizeBuild } from '../game/core/build'
 import type { Build } from '../game/core/build'
 
@@ -23,6 +24,12 @@ const tuningControls: Record<string, NumericControl> = {
   markFrames: ['印记·帧', 1, 600], burstDamage: ['引爆伤害', 0, 180], slowScale: ['冰霜移速倍率', 0, 1, 0.01],
   shatterPosture: ['粉碎削架势', 0, 100], strikeDamage: ['落雷伤害', 0, 180],
   delayFrames: ['延迟·帧', 1, 180], heal: ['命中回血', 0, 60], gain: ['额外回魔', 0, 60],
+  secondDelayFrames: ['第二残影延迟·帧', 1, 180], extraParryCost: ['弹反失败额外耗精', 0, 60],
+  extraDodgeCost: ['闪避额外耗精', 0, 60], potionHealScale: ['血瓶回复倍率', 0, 1, 0.05],
+  extraMpCost: ['施法额外耗魔', 0, 60], extraRecoveryFrames: ['施法额外后摇·帧', 0, 90], extraChargeCost: ['蓄力额外耗精', 0, 60],
+  hpLossPercent: ['每层降低生命上限 %', 0, 8, 0.1], damageGainPercent: ['每层增加伤害 %', 0, 25, 0.1],
+  thresholdPercent: ['二阶段血量阈值 %', 1, 95], transitionFrames: ['转阶段演出·帧', 1, 180],
+  durationFrames: ['持续·帧', 1, 600],
   viewportWidth: ['画布基准', 480, 640], sizeRatio: ['场地倍率', 1.3, 1.5, 0.05],
   followRate: ['跟随响应', 1, 20], enemyWeight: ['敌人权重', 0, 0.5, 0.01],
   moveSpeed: ['移动速度', 0, 320], maxHp: ['生命上限', 1, 1000],
@@ -51,8 +58,10 @@ function labels<T extends string>(catalog: Record<T, { name: string }>): Record<
   return Object.fromEntries(Object.entries<{ name: string }>(catalog).map(([key, data]) => [data.name, key as T]))
 }
 
-export function createDebugPane(container: HTMLElement, config: GameConfig, changeBuild: (build: Build) => void) {
-  const pane = new Pane({ title: 'M3 战斗调试', container })
+export function createDebugPane(container: HTMLElement, config: GameConfig, practiceActions: {
+  changeBuild: (build: Build) => void; setMarks: (marks: number) => void; jumpToPhaseTwo: () => void;
+}) {
+  const pane = new Pane({ title: 'M4 战斗调试', container })
   const folder = (title: string) => pane.addFolder({ title, expanded: false })
   const practice = pane.addFolder({ title: '叠层与练功' })
   const options: Record<string, BossMode> = { 自动选招: 'auto', ...labels(bossMoves) }
@@ -61,14 +70,22 @@ export function createDebugPane(container: HTMLElement, config: GameConfig, chan
   practice.addBinding(config.debug, 'invincible', { label: '玩家无敌' })
   practice.addBinding(config.debug, 'enemyPaused', { label: '暂停首领 AI' })
   practice.addBinding(config.debug, 'enemyMode', { label: '招式循环', options })
+  practice.addButton({ title: '一键跳转二阶段' }).on('click', practiceActions.jumpToPhaseTwo)
+  practice.addBinding(config.debug, 'keepAtDeathCap', { label: '免第 13 死重置' })
+  const death = { marks: 0 }
+  const marks = practice.addBinding(death, 'marks', { label: '当前死痕', min: 0, max: MAX_DEATH_MARKS, step: 1 })
+  let refreshingMarks = false
+  marks.on('change', ({ value }) => { if (!refreshingMarks) practiceActions.setMarks(value) })
 
   const gear = pane.addFolder({ title: '实战构筑（最多三枚刻印）' })
   const equipped = { weapon: defaultBuild.weapon, spell: defaultBuild.spell }
   const ids = Object.keys(engravings) as EngravingId[]
   const checked = Object.fromEntries(ids.map((id) => [id, false])) as Record<EngravingId, boolean>
   let syncing = false
+  let equippedBuild = defaultBuild
   const sync = (build: Build) => {
     syncing = true
+    equippedBuild = build
     equipped.weapon = build.weapon
     equipped.spell = build.spell
     for (const id of ids) checked[id] = build.engravings.includes(id)
@@ -79,9 +96,11 @@ export function createDebugPane(container: HTMLElement, config: GameConfig, chan
   }
   const commit = () => {
     if (syncing) return
-    const build = normalizeBuild({ ...equipped, engravings: ids.filter((id) => checked[id]) })
+    const remaining = equippedBuild.engravings.filter((id) => checked[id])
+    const added = ids.filter((id) => checked[id] && !remaining.includes(id))
+    const build = normalizeBuild({ ...equippedBuild, ...equipped, engravings: [...remaining, ...added] })
     sync(build)
-    changeBuild(build)
+    practiceActions.changeBuild(build)
   }
   gear.addBinding(equipped, 'weapon', { label: '武器', options: labels(weapons) }).on('change', commit)
   gear.addBinding(equipped, 'spell', { label: '主动魔法', options: labels(spells) }).on('change', commit)
@@ -113,7 +132,11 @@ export function createDebugPane(container: HTMLElement, config: GameConfig, chan
     numbers(magic.addFolder({ title: spells[spell].name, expanded: false }), config.spells[spell])
   }
   const etchings = folder('灵魂刻印数值')
-  for (const id of ids) numbers(etchings.addFolder({ title: engravings[id].name, expanded: false }), config.engravings[id])
+  for (const id of ids) {
+    numbers(etchings.addFolder({ title: engravings[id].name, expanded: false }), config.engravings[id])
+    numbers(etchings.addFolder({ title: `${engravings[id].name} · 异化`, expanded: false }), config.mutations[id])
+  }
+  numbers(folder('死亡印记曲线'), config.run)
 
   const boss = folder('十二刻痕的魔女')
   numbers(boss, config.enemy)
@@ -122,6 +145,11 @@ export function createDebugPane(container: HTMLElement, config: GameConfig, chan
     for (const move of bossMoveIds) section.addBinding(weights, move, { label: bossMoves[move].name, min: 0, max: 100, step: 1 })
   }
   for (const move of bossMoveIds) numbers(boss.addFolder({ title: bossMoves[move].name, expanded: false }), config.enemy.moves[move])
+  const second = boss.addFolder({ title: '第二阶段', expanded: false })
+  numbers(second, config.enemy.phaseTwo)
+  numbers(second.addFolder({ title: '红蓝连击', expanded: false }), config.enemy.phaseTwo.combo)
+  numbers(second.addFolder({ title: '残影追斩', expanded: false }), config.enemy.phaseTwo.shadow)
+  numbers(second.addFolder({ title: '侵蚀禁区', expanded: false }), config.enemy.phaseTwo.zone)
 
   const feedback = folder('打击反馈')
   numbers(feedback, config.feedback)
@@ -130,5 +158,11 @@ export function createDebugPane(container: HTMLElement, config: GameConfig, chan
     numbers(feedback.addFolder({ title: impacts[kind], expanded: false }), config.impact[kind])
   }
   sync(defaultBuild)
-  return sync
+  return (build: Build, deathMarks: number) => {
+    sync(build)
+    refreshingMarks = true
+    death.marks = deathMarks
+    marks.refresh()
+    refreshingMarks = false
+  }
 }
