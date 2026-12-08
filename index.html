@@ -3,32 +3,45 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#111218" />
+    <meta name="theme-color" content="#0d0a14" />
     <link rel="icon" href="data:," />
     <title>魔女的第十三次死亡</title>
   </head>
   <body>
     <main class="shell">
       <header class="masthead">
-        <h1>魔女的第十三次死亡</h1>
-        <div class="actions" id="battle-actions" hidden>
-          <button id="reset" type="button">重置试炼</button>
-          <button id="debug-toggle" type="button" aria-controls="debug-pane" aria-expanded="false"><kbd>F1</kbd> 调试面板</button>
+        <div class="brand">
+          <svg class="brand-sigil" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M14.5 3.5a8.5 8.5 0 1 0 6 14.5A7 7 0 1 1 14.5 3.5Z" fill="currentColor" />
+            <path d="M16.5 6.5L17.6 9.4L20.5 10.5L17.6 11.6L16.5 14.5L15.4 11.6L12.5 10.5L15.4 9.4Z" fill="#e6c88a" />
+          </svg>
+          <div>
+            <h1>魔女的第十三次死亡</h1>
+            <p class="brand-sub">XIII · THE WITCH'S THIRTEENTH DEATH</p>
+          </div>
+        </div>
+        <div class="masthead-tools">
+          <button id="audio-toggle" class="audio-btn" type="button" aria-pressed="false" title="切换战斗音效">音效 开</button>
+          <div class="actions" id="battle-actions" hidden>
+            <button id="reset" type="button">重置试炼</button>
+            <button id="debug-toggle" type="button" aria-controls="debug-pane" aria-expanded="false"><kbd>F1</kbd> 调试面板</button>
+          </div>
         </div>
       </header>
 
       <section class="build-screen" id="build-screen" aria-labelledby="build-title">
         <form class="build-form" id="build-form">
           <header class="build-header">
-            <div>
+            <div class="build-header-meta">
               <p id="build-context"></p>
               <h2 id="build-title">选择你的构筑</h2>
             </div>
+            <div class="ritual-crest" aria-hidden="true">✦ XIII ✦</div>
           </header>
           <div id="evolution" class="evolution" hidden>
             <p id="evolution-build" class="loadout"></p>
-            <fieldset><legend>选择一次蜕变</legend><div id="evolution-options" class="choice-grid"></div></fieldset>
-            <fieldset id="replacement" hidden><legend>选择要替换的刻印</legend><div id="replacement-options" class="choice-grid"></div></fieldset>
+            <fieldset class="evolution-fieldset"><legend>选择一次蜕变 <small>灵魂印痕三选一</small></legend><div id="evolution-options" class="choice-grid"></div></fieldset>
+            <fieldset id="replacement" hidden><legend>选择要替换的刻印 <small>刻印槽已满</small></legend><div id="replacement-options" class="choice-grid"></div></fieldset>
           </div>
           <fieldset class="weapon-options"><legend>武器 <small>选一件</small></legend><div id="weapon-options" class="choice-grid"></div></fieldset>
           <fieldset><legend>主动魔法 <small>选一种</small></legend><div id="spell-options" class="choice-grid"></div></fieldset>
@@ -40,7 +53,8 @@
       <section class="battlefield" id="battlefield" aria-label="战斗试炼" hidden>
         <div class="game">
           <div class="build-hud" aria-label="当前构筑">
-            <span id="equipped-weapon"></span><span id="equipped-spell"></span>
+            <span id="equipped-weapon" class="badge-weapon"></span>
+            <span id="equipped-spell" class="badge-spell"></span>
             <ol id="equipped-engravings" aria-label="灵魂刻印槽"></ol>
             <span id="death-marks" class="death-marks"></span>
             <span id="damage-bonus" class="death-marks"></span>
@@ -52,16 +66,24 @@
             <div class="meter mp" data-meter="mp"><label for="mp">魔力</label><span></span><progress id="mp" max="60" value="60"></progress></div>
             <div class="meter target-hp" data-meter="enemyHp"><label for="enemy-hp">魔女生命 <b id="boss-stage"></b></label><span></span><progress id="enemy-hp" max="300" value="300"></progress></div>
             <div class="meter posture" data-meter="posture"><label for="posture">魔女架势</label><span></span><progress id="posture" max="100" value="100"></progress></div>
-            <div class="potions"><span>血瓶</span><span id="potions">2 口</span><kbd>R</kbd></div>
+            <div class="potions">
+              <span class="potions-label">血瓶</span>
+              <span id="potions">2 口</span>
+              <div class="potions-row">
+                <span id="potion-vials" class="potion-vials" aria-hidden="true"></span>
+                <kbd>R</kbd>
+              </div>
+            </div>
           </section>
           <div class="stage" id="stage">
             <canvas id="arena" width="480" height="270" tabindex="0" aria-label="战斗竞技场" aria-describedby="controls"></canvas>
             <div id="state-overlay" class="state-overlay" hidden></div>
             <div class="battle-result" id="battle-result" aria-labelledby="result-title" hidden>
               <div class="result-panel">
+                <p class="result-seal" id="result-seal" aria-hidden="true">✦ 轮回试炼结算 ✦</p>
                 <h2 id="result-title" tabindex="-1"></h2>
                 <p id="result-deaths" class="death-marks"></p>
-                <div><h3>最终构筑</h3><p id="result-build" class="loadout"></p></div>
+                <div class="result-build-box"><h3>最终构筑</h3><p id="result-build" class="loadout"></p></div>
                 <div class="actions"><button id="retry" type="button">使用当前构筑再次试炼</button><button id="new-run" type="button">开启新轮回</button></div>
               </div>
             </div>
@@ -75,7 +97,7 @@
             <span id="view-size" aria-label="虚拟画布尺寸和缩放"></span>
           </div>
         </div>
-        <aside id="debug-pane" class="debug-pane" aria-label="M4 调试面板" hidden></aside>
+        <aside id="debug-pane" class="debug-pane" aria-label="M5 调试面板" hidden></aside>
       </section>
 
       <footer id="controls" class="controls" aria-label="操作说明" hidden>

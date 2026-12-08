@@ -7,6 +7,21 @@ import type { Build } from '../game/core/build'
 import { deathMarkStats } from '../game/core/death-marks'
 import type { Evolution } from '../game/core/run'
 
+const choiceGlyphs: Record<string, string> = {
+  sword: '☽',
+  staff: '✧',
+  fire: '炎',
+  frost: '霜',
+  lightning: '雷',
+  thunder: '⚡',
+  shadow: '影',
+  crimson: '血',
+  mana: '魔',
+  echo: '响',
+  sunder: '破',
+  skip: '×',
+}
+
 export function engravingName(id: EngravingId, build: Build): string {
   return `${engravings[id].name}${build.mutations?.includes(id) ? ' · 异化' : ''}`
 }
@@ -24,9 +39,25 @@ function choice(group: string, id: string, name: string, detail?: string, cost?:
   input.name = group
   input.value = id
   input.required = true
+
+  const header = document.createElement('div')
+  header.className = 'choice-head'
+  const glyph = document.createElement('i')
+  glyph.className = 'choice-glyph'
+  glyph.setAttribute('aria-hidden', 'true')
+  glyph.textContent = choiceGlyphs[id] ?? '✦'
   const title = document.createElement('strong')
   title.textContent = name
-  label.append(input, title)
+  header.append(glyph, title)
+
+  if (cost) {
+    const tag = document.createElement('em')
+    tag.className = 'mutation-tag'
+    tag.textContent = '异化侵蚀'
+    header.append(tag)
+  }
+
+  label.append(input, header)
   if (detail) {
     const description = document.createElement('span')
     description.textContent = detail
@@ -94,6 +125,7 @@ export function bindBuildScreen(form: HTMLFormElement, config: GameConfig, start
   return (build: Build, marks: number, evolutions?: readonly Evolution[]) => {
     choices = evolutions
     equipped = build
+    form.dataset.mode = choices ? 'evolution' : 'opening'
     const selected = { weapon: build.weapon, spell: build.spell, engraving: build.engravings[0] ?? defaultBuild.engravings[0] }
     form.querySelectorAll<HTMLInputElement>('input[type="radio"]').forEach((input) => {
       input.checked = selected[input.name as keyof typeof selected] === input.value

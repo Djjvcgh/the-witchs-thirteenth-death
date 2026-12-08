@@ -21,22 +21,31 @@ function seconds(frames: number): string {
   return `${(Math.max(0, frames) / TICK_HZ).toFixed(1)} 秒`
 }
 
+function makeVialIcon(filled: boolean): HTMLSpanElement {
+  const vial = document.createElement('span')
+  vial.className = filled ? 'vial filled' : 'vial empty'
+  return vial
+}
+
 export function createHud(elements: {
   status: HTMLElement; overlay: HTMLElement; view: HTMLElement; potions: HTMLElement; instant: HTMLElement;
   weapon: HTMLElement; spell: HTMLElement; slots: HTMLElement; mark: HTMLElement;
   deathMarks: HTMLElement; damageBonus: HTMLElement; bossStage: HTMLElement; threats: HTMLElement;
+  potionVials?: HTMLElement;
 }) {
-  const { status, overlay, view, potions, instant, weapon, spell, slots, mark } = elements
+  const { status, overlay, view, potions, instant, weapon, spell, slots, mark, potionVials } = elements
   let shownBuild: Build | undefined
+  let shownPotions = -1
+  let shownMaxPotions = -1
   const slotItems = Array.from({ length: ENGRAVING_SLOTS }, () => document.createElement('li'))
   slots.replaceChildren(...slotItems)
   const meterIds = ['hp', 'stamina', 'mp', 'enemyHp', 'posture'] as const
   const meters = meterIds.map((id) => {
-    const row = document.querySelector(`[data-meter="${id}"]`)
+    const row = document.querySelector<HTMLElement>(`[data-meter="${id}"]`)
     const bar = row?.querySelector('progress')
     const label = row?.querySelector('span')
-    if (!bar || !label) throw new Error(`缺少 HUD 资源栏 ${id}`)
-    return { bar, label }
+    if (!row || !bar || !label) throw new Error(`缺少 HUD 资源栏 ${id}`)
+    return { row, bar, label }
   })
 
   return (state: CombatState, config: GameConfig, viewLabel: string) => {
@@ -44,6 +53,7 @@ export function createHud(elements: {
     if (shownBuild !== state.build) {
       shownBuild = state.build
       setText(weapon, weapons[state.build.weapon].name)
+      weapon.dataset.weapon = state.build.weapon
       setText(spell, spells[state.build.spell].name)
       spell.dataset.element = state.build.spell
       slotItems.forEach((slot, index) => {
@@ -64,9 +74,15 @@ export function createHud(elements: {
     }
     const { maxHp, damageBonusPercent } = deathMarkStats(state.deathMarks, config)
     setText(elements.deathMarks, `死痕 ${state.deathMarks} / ${MAX_DEATH_MARKS}`)
+    elements.deathMarks.dataset.eroded = state.deathMarks > 0 ? 'true' : 'false'
     setText(elements.damageBonus, `全伤害 +${Number(damageBonusPercent.toFixed(2))}%`)
     setText(elements.bossStage, enemy.stage === 2 ? '第二阶段' : '第一阶段')
     elements.bossStage.classList.toggle('mutated', enemy.stage === 2)
+
+    meters[0].row.dataset.low = player.hp > 0 && player.hp / Math.max(1, maxHp) <= 0.34 ? 'true' : 'false'
+    meters[3].row.dataset.stage = String(enemy.stage)
+    meters[4].row.dataset.vulnerable = enemy.action.phase === 'vulnerable' ? 'true' : 'false'
+
     const hpWidth = `${maxHp / config.player.maxHp * 100}%`
     if (meters[0].bar.style.width !== hpWidth) meters[0].bar.style.width = hpWidth
     const resources = [
@@ -85,6 +101,15 @@ export function createHud(elements: {
     })
 
     setText(potions, `${player.potions} 口`)
+    if (potionVials) {
+      const total = Math.max(config.potion.charges, player.potions)
+      if (shownPotions !== player.potions || shownMaxPotions !== total) {
+        shownPotions = player.potions
+        shownMaxPotions = total
+        potionVials.replaceChildren(...Array.from({ length: total }, (_, i) => makeVialIcon(i < player.potions)))
+      }
+    }
+
     instant.hidden = player.instantFrames <= 0
     if (!instant.hidden) setText(instant, `瞬时咏唱 ${seconds(player.instantFrames)} · E / Q`)
 
@@ -101,6 +126,15 @@ export function createHud(elements: {
     setText(elements.threats, threats.join(' / '))
     const playerAction = player.action
     const charging = chargeReady(playerAction, config)
+
+    if ('move' in action && attack && action.phase !== 'recovery' && enemy.hp > 0 && player.hp > 0) {
+      status.dataset.signal = attack.signal
+    } else if (action.phase === 'vulnerable') {
+      status.dataset.signal = 'vulnerable'
+    } else {
+      delete status.dataset.signal
+    }
+
     if (player.hp === 0) setText(status, '生命耗尽')
     else if (enemy.hp === 0) setText(status, '十二刻痕的魔女已击败')
     else if (action.phase === 'transition') setText(status, '十二刻痕的魔女进入第二阶段')
