@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#111218" />
+    <link rel="icon" href="data:," />
+    <title>魔女的第十三次死亡</title>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="masthead">
+        <h1>魔女的第十三次死亡</h1>
+        <div class="actions">
+          <button id="reset" type="button">重置试炼</button>
+          <button id="debug-toggle" type="button" aria-controls="debug-pane" aria-expanded="false"><kbd>F1</kbd> 调试面板</button>
+        </div>
+      </header>
+
+      <section class="battlefield" aria-label="战斗试炼">
+        <div class="game">
+          <section class="hud" aria-label="战斗资源">
+            <div class="meter hp" data-meter="hp"><label for="hp">生命</label><span></span><progress id="hp" max="100" value="100"></progress></div>
+            <div class="meter stamina" data-meter="stamina"><label for="stamina">精力</label><span></span><progress id="stamina" max="100" value="100"></progress></div>
+            <div class="meter mp" data-meter="mp"><label for="mp">魔力</label><span></span><progress id="mp" max="60" value="60"></progress></div>
+            <div class="meter target-hp" data-meter="enemyHp"><label for="enemy-hp">敌人生命</label><span></span><progress id="enemy-hp" max="180" value="180"></progress></div>
+            <div class="meter posture" data-meter="posture"><label for="posture">敌人架势</label><span></span><progress id="posture" max="100" value="100"></progress></div>
+          </section>
+          <div class="stage" id="stage">
+            <canvas id="arena" width="480" height="270" tabindex="0" aria-label="战斗竞技场" aria-describedby="controls"></canvas>
+            <div id="state-overlay" class="state-overlay" hidden></div>
+          </div>
+          <div class="readout">
+            <span id="status">等待敌人动招</span>
+            <span id="view-size" aria-label="虚拟画布尺寸和缩放"></span>
+          </div>
+        </div>
+        <aside id="debug-pane" class="debug-pane" aria-label="M1 调试面板" hidden></aside>
+      </section>
+
+      <footer id="controls" class="controls" aria-label="操作说明">
+        <span><kbd>WASD</kbd> 移动</span>
+        <span><kbd>鼠标</kbd> 瞄准</span>
+        <span><kbd>左键</kbd> 点按普攻 / 长按后松开蓄力</span>
+        <span><kbd>右键</kbd> 弹反</span>
+        <span><kbd>Space</kbd> 闪避</span>
+        <span><kbd>E / Q</kbd> 魔法</span>
+        <span><kbd>R</kbd> 血瓶</span>
+        <span class="legend blue">冷蓝可弹反</span>
+        <span class="legend red">绯红仅可闪避</span>
+      </footer>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
