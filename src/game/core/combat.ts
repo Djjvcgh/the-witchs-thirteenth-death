@@ -1,9 +1,21 @@
-import type { EnemyMove, GameConfig } from '../config/combat'
+import { spells } from '../config/arsenal'
+import type { SpellId } from '../config/arsenal'
+import { bossMoves } from '../config/boss'
+import type { BossMove } from '../config/boss'
+import type { GameConfig } from '../config/combat'
+import { bossArea, stepBoss } from './boss'
+import type { BossAction } from './boss'
+import { defaultBuild, normalizeBuild, spellCost } from './build'
+import type { Build } from './build'
+import { damageBoss, damagePosture, defenseSynergy, effect, impact, notice, spellHit, tickDelayedEffects, weaponHit } from './combat-effects'
+import type { DelayedEffect, SynergyEffect } from './combat-effects'
 import { STEP_SECONDS } from './fixed-step'
-import { circlesOverlap, clamp, direction, distanceSquared, sectorOverlapsCircle } from './geometry'
+import { angleTo, circlesOverlap, clamp, direction, distanceSquared, sectorOverlapsCircle } from './geometry'
 import type { Circle, Sector, Vec2 } from './geometry'
-import { canCancelAttack, dodgeInvulnerable, perfectDodge, perfectParry, phaseFrames } from './player-action'
+import { actionTiming, canCancelAttack, dodgeInvulnerable, perfectDodge, perfectParry, phaseFrames } from './player-action'
 import type { PlayerAction } from './player-action'
+import { advanceProjectile, projectile } from './projectile'
+import type { Projectile } from './projectile'
 
 export interface CombatInput {
   move: Vec2
@@ -24,10 +36,6 @@ type QueuedAction = { frames: number } & (
   | { kind: Exclude<Command, 'magic'> }
   | { kind: 'magic'; instantAtPress: boolean }
 )
-type EnemyAction =
-  | { phase: 'idle' | 'parried' | 'vulnerable'; elapsed: number }
-  | { phase: 'windup' | 'impact'; elapsed: number; move: EnemyMove; facing: number }
-
 interface Player extends Body {
   facing: number
   hp: number
@@ -41,14 +49,19 @@ interface Player extends Body {
 }
 
 export interface CombatEvent {
-  kind: keyof GameConfig['impact']
+  kind: keyof GameConfig['impact'] | SynergyEffect
   target: 'player' | 'enemy'
   position: Vec2
+  radius?: number
+  from?: Vec2
 }
 
 export interface CombatState {
   player: Player
-  enemy: Body & { hp: number; posture: number; action: EnemyAction; nextMove: EnemyMove }
+  enemy: Body & { hp: number; posture: number; action: BossAction; rng: number; mark: { spell: SpellId; remaining: number } | null }
+  build: Build
+  projectiles: Projectile[]
+  delayed: DelayedEffect[]
   notice: { text: string; frames: number } | null
   hitstop: number
   events: CombatEvent[]
@@ -64,7 +77,7 @@ export function arenaSize(config: GameConfig): Vec2 {
   return { x: Math.round(view.x * config.arena.sizeRatio), y: Math.round(view.y * config.arena.sizeRatio) }
 }
 
-export function createCombat(config: GameConfig): CombatState {
+export function createCombat(config: GameConfig, build = defaultBuild, seed = 11): CombatState {
   const arena = arenaSize(config)
   return {
     player: {
@@ -86,26 +99,24 @@ export function createCombat(config: GameConfig): CombatState {
       hp: config.enemy.maxHp,
       posture: config.enemy.maxPosture,
       action: { phase: 'idle', elapsed: 0 },
-      nextMove: 'blue',
+      rng: seed,
+      mark: null,
     },
+    build: normalizeBuild(build),
+    projectiles: [],
+    delayed: [],
     notice: null,
     hitstop: 0,
     events: [],
   }
 }
 
+export function setBuild(state: CombatState, build: Build): void {
+  state.build = normalizeBuild(build)
+}
+
 export function playerSector(player: Player, params: { radius: number; angleDegrees: number }, facing = player.facing): Sector {
   return { center: player.position, facing, radius: params.radius, angleDegrees: params.angleDegrees }
-}
-
-export function enemyArea(center: Vec2, move: EnemyMove, facing: number, config: GameConfig): Circle | Sector {
-  if (move === 'red') return { center, radius: config.red.radius }
-  return { center, facing, radius: config.blue.radius, angleDegrees: config.blue.angleDegrees }
-}
-
-function angleTo(origin: Vec2, target: Vec2, fallback: number): number {
-  if (target.x === origin.x && target.y === origin.y) return fallback
-  return Math.atan2(target.y - origin.y, target.x - origin.x)
 }
 
 function contain(position: Vec2, bounds: Vec2, radius: number): Vec2 {
@@ -114,9 +125,9 @@ function contain(position: Vec2, bounds: Vec2, radius: number): Vec2 {
   return x === position.x && y === position.y ? position : { x, y }
 }
 
-function moveBody(body: Body, motion: Vec2, bounds: Vec2, radius: number, other: Circle): void {
-  const delta = body.impulse?.velocity
-  if (body.impulse && --body.impulse.remaining === 0) body.impulse = null
+function moveBody(body: Body, motion: Vec2, bounds: Vec2, radius: number, other: Circle, applyImpulse = true): void {
+  const delta = applyImpulse ? body.impulse?.velocity : undefined
+  if (applyImpulse && body.impulse && --body.impulse.remaining === 0) body.impulse = null
   const x = motion.x + (delta?.x ?? 0)
   const y = motion.y + (delta?.y ?? 0)
   if (x === 0 && y === 0) return
@@ -141,41 +152,13 @@ function playerMotion(player: Player, move: Vec2, config: GameConfig): Vec2 {
 
   const length = Math.hypot(move.x, move.y)
   if (length === 0) return move
-  const distance = config.player.moveSpeed * STEP_SECONDS * (action ? config[action.kind].moveScale : 1)
+  const distance = config.player.moveSpeed * STEP_SECONDS * (action ? actionTiming(action, config).moveScale : 1)
   return { x: move.x / length * distance, y: move.y / length * distance }
-}
-
-function notice(state: CombatState, config: GameConfig, text: string): void {
-  state.notice = { text, frames: config.feedback.noticeFrames }
 }
 
 function spendStamina(player: Player, amount: number, config: GameConfig): void {
   player.stamina = Math.max(0, player.stamina - amount)
   if (amount > 0) player.regenDelay = config.stamina.regenDelayFrames
-}
-
-function impact(state: CombatState, config: GameConfig, kind: CombatEvent['kind'], target: CombatEvent['target']): void {
-  const params = config.impact[kind]
-  const body = state[target]
-  const source = target === 'player' ? state.enemy : state.player
-  state.hitstop = Math.max(state.hitstop, params.hitstopFrames)
-  state.events.push({ kind, target, position: body.position })
-  if (params.knockbackDistance > 0) {
-    const away = direction(angleTo(source.position, body.position, 0))
-    const frames = config.feedback.knockbackFrames
-    const step = params.knockbackDistance / frames
-    body.impulse = { remaining: frames, velocity: { x: away.x * step, y: away.y * step } }
-  }
-}
-
-function damagePosture(state: CombatState, amount: number, config: GameConfig): void {
-  const { enemy } = state
-  if (enemy.action.phase === 'vulnerable') return
-  enemy.posture = Math.max(0, enemy.posture - amount)
-  if (enemy.posture === 0 && enemy.hp > 0) {
-    enemy.action = { phase: 'vulnerable', elapsed: 0 }
-    notice(state, config, '架势崩溃，测试敌倒地易伤')
-  }
 }
 
 function baseAction(facing: number, phase: PlayerAction['phase'] = 'windup') {
@@ -185,7 +168,7 @@ function baseAction(facing: number, phase: PlayerAction['phase'] = 'windup') {
 function captureInput(player: Player, input: CombatInput, config: GameConfig): void {
   const action = player.action
   if (action?.kind === 'attack' && action.phase === 'windup' && action.release === null) {
-    if (input.attackReleased) action.release = action.frame >= config.charge.holdFrames ? 'charge' : 'attack'
+    if (input.attackReleased) action.release = action.frame >= config.weapons[action.weapon].charge.holdFrames ? 'charge' : 'attack'
     else if (!input.attackHeld) player.action = null
   }
 
@@ -207,13 +190,14 @@ function advanceAction(state: CombatState, config: GameConfig): void {
     action.facing = player.facing
     if (action.release === null) return
     if (action.release === 'charge') {
-      if (player.stamina < config.charge.staminaCost) {
+      const cost = config.weapons[action.weapon].charge.staminaCost
+      if (player.stamina < cost) {
         player.action = null
         notice(state, config, '精力不足，无法蓄力斩击')
         return
       }
-      spendStamina(player, config.charge.staminaCost, config)
-      player.action = { kind: 'charge', ...baseAction(player.facing) }
+      spendStamina(player, cost, config)
+      player.action = { kind: 'charge', weapon: action.weapon, ...baseAction(player.facing) }
       return
     }
   }
@@ -227,11 +211,11 @@ function advanceAction(state: CombatState, config: GameConfig): void {
     action.phase = 'active'
   } else {
     if (action.kind === 'parry' && !action.resolved) {
-      spendStamina(player, config.parry.failureCost, config)
+      spendStamina(player, config.weapons[action.weapon].parry.failureCost, config)
       notice(state, config, '弹反失败，消耗精力')
     }
     if ((action.kind === 'attack' || action.kind === 'charge') && !action.resolved) {
-      notice(state, config, action.kind === 'attack' ? '普通攻击落空' : '蓄力斩击落空')
+      if (action.kind === 'attack' && action.weapon === 'sword') notice(state, config, '月蚀斩击落空')
     }
     action.phase = 'recovery'
   }
@@ -261,17 +245,17 @@ function startQueuedAction(state: CombatState, input: CombatInput, config: GameC
       player.action = { kind, ...baseAction(angleTo({ x: 0, y: 0 }, input.move, facing), 'active') }
       break
     case 'attack':
-      player.action = { kind, ...baseAction(facing), release: input.attackHeld && !input.attackReleased ? null : 'attack' }
+      player.action = { kind, weapon: state.build.weapon, ...baseAction(facing), release: input.attackHeld && !input.attackReleased ? null : 'attack' }
       break
     case 'magic': {
-      const cost = config.magic.mpCost
+      const cost = spellCost(state.build.weapon, config)
       if (player.mp < cost) {
         notice(state, config, '魔力不足')
         return
       }
       const instant = queued.instantAtPress || player.instantFrames > 0
       if (instant) player.instantFrames = 0
-      player.action = { kind, ...baseAction(facing, instant ? 'active' : 'windup'), instant, cost }
+      player.action = { kind, ...baseAction(facing, instant ? 'active' : 'windup'), instant, cost, spell: state.build.spell, aim: input.aim }
       break
     }
     case 'potion':
@@ -282,7 +266,8 @@ function startQueuedAction(state: CombatState, input: CombatInput, config: GameC
       player.action = { kind, ...baseAction(facing) }
       break
     case 'parry':
-      player.action = { kind, ...baseAction(facing) }
+      player.action = { kind, weapon: state.build.weapon,
+        ...baseAction(facing, config.weapons[state.build.weapon].parry.windupFrames === 0 ? 'active' : 'windup') }
       break
   }
 }
@@ -303,30 +288,38 @@ function resolvePlayerAction(state: CombatState, config: GameConfig): void {
   if (action.kind === 'magic') {
     player.mp -= action.cost
     action.resolved = true
-    notice(state, config, action.instant ? '瞬时咏唱 · 魔法释放' : '魔法释放')
+    const tuning = config.spells[action.spell]
+    state.projectiles.push(projectile(player.position, action.facing, tuning, { kind: 'spell', spell: action.spell, instant: action.instant }))
+    if (state.build.engravings.includes('echo')) {
+      const distance = action.aim ? Math.min(tuning.range, Math.hypot(action.aim.x - player.position.x, action.aim.y - player.position.y)) : tuning.range
+      const travel = direction(action.facing)
+      state.delayed.push({
+        kind: 'echo', remaining: config.engravings.echo.delayFrames,
+        position: { x: player.position.x + travel.x * distance, y: player.position.y + travel.y * distance },
+      })
+    }
+    notice(state, config, `${action.instant ? '瞬时咏唱 · ' : ''}${spells[action.spell].name}释放`)
+    return
   }
 
-  const params = config[action.kind]
-  const area = playerSector(player, params, action.facing)
-  if (!sectorOverlapsCircle(area, { center: enemy.position, radius: config.enemy.radius })) return
+  if (action.kind === 'attack' && action.weapon === 'sword') {
+    const tuning = config.weapons.sword.attack
+    const area = playerSector(player, tuning, action.facing)
+    if (sectorOverlapsCircle(area, { center: enemy.position, radius: config.enemy.radius })) {
+      action.resolved = true
+      weaponHit(state, config, 'sword', 'attack', tuning.damage)
+    }
+    return
+  }
 
+  const tuning = action.kind === 'charge' ? config.weapons[action.weapon].charge : config.weapons.staff.attack
   action.resolved = true
-  const multiplier = enemy.action.phase === 'vulnerable' ? config.enemy.vulnerability : 1
-  enemy.hp = Math.max(0, enemy.hp - params.damage * multiplier)
-  const label = action.kind === 'charge' ? '蓄力斩击' : action.kind === 'attack' ? '普通攻击'
-    : action.instant ? '瞬时咏唱' : '魔法'
-  notice(state, config, `${label}命中`)
-  impact(state, config, action.kind, 'enemy')
-  if (action.kind === 'charge') damagePosture(state, config.charge.postureDamage, config)
+  state.projectiles.push(projectile(player.position, action.facing, tuning, { kind: 'weapon', weapon: action.weapon, action: action.kind }))
+  notice(state, config, action.kind === 'attack' ? '星辉魔弹发射' : action.weapon === 'sword' ? '蓄力剑气释放' : '蓄力穿透释放')
 }
 
-function enemyImpact(state: CombatState, move: EnemyMove, facing: number, config: GameConfig): void {
+function receiveAttack(state: CombatState, config: GameConfig, move: BossMove, source: Vec2, shot?: Projectile): void {
   const { player, enemy } = state
-  const area = enemyArea(enemy.position, move, facing, config)
-  const target = { center: player.position, radius: config.player.radius }
-  const hit = 'facing' in area ? sectorOverlapsCircle(area, target) : circlesOverlap(area, target)
-  if (!hit) return
-
   const action = player.action
   if (action?.kind === 'dodge' && dodgeInvulnerable(action, config)) {
     if (!action.resolved && perfectDodge(action, config)) {
@@ -334,26 +327,37 @@ function enemyImpact(state: CombatState, move: EnemyMove, facing: number, config
       player.mp = Math.min(config.player.maxMp, player.mp + config.dodge.mpGain)
       player.instantFrames = config.magic.instantFrames
       impact(state, config, 'dodge', 'player')
-      notice(state, config, '精准闪避 · 瞬时咏唱就绪')
+      defenseSynergy(state, config, 'dodge')
     }
     return
   }
 
-  if (move === 'blue' && action?.kind === 'parry' && !action.resolved && perfectParry(action, config)
-    && sectorOverlapsCircle(playerSector(player, config.parry, action.facing), { center: enemy.position, radius: config.enemy.radius })) {
-    action.resolved = true
-    player.stamina = Math.min(config.player.maxStamina, player.stamina + config.parry.staminaGain)
-    const gain = Math.max(config.magic.mpCost, config.parry.mpGain, config.dodge.mpGain + 1)
-    player.mp = Math.min(config.player.maxMp, player.mp + gain)
-    player.instantFrames = config.magic.instantFrames
-    enemy.action = { phase: 'parried', elapsed: 0 }
-    impact(state, config, 'parry', 'enemy')
-    notice(state, config, '完美弹反 · 瞬时咏唱就绪')
-    damagePosture(state, config.parry.postureDamage, config)
-    return
+  if (bossMoves[move].signal === 'blue' && action?.kind === 'parry' && !action.resolved && perfectParry(action, config)) {
+    const tuning = config.weapons[action.weapon].parry
+    const area = playerSector(player, tuning, action.facing)
+    if (sectorOverlapsCircle(area, { center: source, radius: shot?.radius ?? config.enemy.radius })) {
+      action.resolved = true
+      player.stamina = Math.min(config.player.maxStamina, player.stamina + tuning.staminaGain)
+      const gain = Math.max(spellCost(state.build.weapon, config), spellCost(action.weapon, config), tuning.mpGain, config.dodge.mpGain + 1)
+      player.mp = Math.min(config.player.maxMp, player.mp + gain)
+      player.instantFrames = config.magic.instantFrames
+      if (enemy.action.phase !== 'vulnerable') enemy.action = { phase: 'parried', elapsed: 0 }
+      impact(state, config, 'parry', 'enemy')
+      if (shot && action.weapon === 'staff') {
+        const staff = config.weapons.staff.parry
+        const origin = source
+        const heading = angleTo(origin, enemy.position, action.facing)
+        state.projectiles.push(projectile(origin, heading, {
+          radius: shot.radius, range: staff.reflectionRange, speed: staff.reflectionSpeed, damage: staff.reflectionDamage,
+        }, { kind: 'reflected', postureDamage: staff.reflectionPosture }))
+      }
+      const extraPosture = defenseSynergy(state, config, 'parry')
+      damagePosture(state, tuning.postureDamage + extraPosture, config)
+      return
+    }
   }
 
-  const damage = config[move].damage
+  const damage = shot?.damage ?? config.enemy.moves[move].damage
   if (config.debug.invincible || damage === 0) return
   player.hp = Math.max(0, player.hp - damage)
   impact(state, config, 'received', 'player')
@@ -362,45 +366,58 @@ function enemyImpact(state: CombatState, move: EnemyMove, facing: number, config
     player.queued = null
     notice(state, config, '受击，喝药被打断')
   } else {
-    notice(state, config, move === 'blue' ? '受到冷蓝斩击' : '受到绯红震击')
+    notice(state, config, `受到${bossMoves[move].name}`)
   }
 }
 
-function tickEnemy(state: CombatState, config: GameConfig): void {
-  const { enemy, player } = state
-  if (enemy.hp === 0) return
-  const action = enemy.action
-  // Pausing the practice enemy holds its attacks, while player-induced states still finish.
-  if (config.debug.enemyPaused && (action.phase === 'idle' || action.phase === 'windup' || action.phase === 'impact')) return
+function fireBossMove(state: CombatState, config: GameConfig, move: BossMove, facing: number): boolean {
+  const { player, enemy } = state
+  const { position } = enemy
+  if (move === 'volley') {
+    state.projectiles.push(projectile(position, facing, config.enemy.moves.volley, { kind: 'boss' }))
+    return false
+  }
+  const area = bossArea(position, move, facing, config)
+  const target = { center: player.position, radius: config.player.radius }
+  const hit = 'facing' in area ? sectorOverlapsCircle(area, target) : circlesOverlap(area, target)
+  if (hit) receiveAttack(state, config, move, position)
+  return hit
+}
 
-  action.elapsed++
-  switch (action.phase) {
-    case 'idle': {
-      if (action.elapsed < config.enemy.idleFrames) return
-      const mode = config.debug.enemyMode
-      const move = mode === 'alternate' ? enemy.nextMove : mode
-      const facing = angleTo(enemy.position, player.position, Math.PI)
-      enemy.action = { phase: 'windup', move, facing, elapsed: 0 }
-      enemy.nextMove = move === 'blue' ? 'red' : 'blue'
-      break
-    }
-    case 'windup':
-      if (action.elapsed < config[action.move].windupFrames) return
-      enemy.action = { ...action, phase: 'impact', elapsed: 0 }
-      enemyImpact(state, action.move, action.facing, config)
-      break
-    case 'impact':
-      if (action.elapsed >= config.enemy.previewFrames) enemy.action = { phase: 'idle', elapsed: 0 }
-      break
-    case 'parried':
-      if (action.elapsed >= config.enemy.parriedFrames) enemy.action = { phase: 'idle', elapsed: 0 }
-      break
-    case 'vulnerable':
-      if (action.elapsed >= config.enemy.vulnerableFrames) {
-        enemy.posture = config.enemy.maxPosture
-        enemy.action = { phase: 'idle', elapsed: 0 }
+function tickProjectiles(state: CombatState, config: GameConfig, bounds: Vec2): void {
+  const flying = state.projectiles
+  state.projectiles = []
+  for (const shot of flying) {
+    if (state.player.hp === 0 || state.enemy.hp === 0) break
+    const hostile = shot.kind === 'boss'
+    const body = hostile ? state.player : state.enemy
+    const target = { center: body.position, radius: hostile ? config.player.radius : config.enemy.radius }
+    const { end, contact, remaining } = advanceProjectile(shot, target)
+    if (contact) {
+      switch (shot.kind) {
+        case 'boss':
+          receiveAttack(state, config, 'volley', contact, shot)
+          break
+        case 'weapon':
+          weaponHit(state, config, shot.weapon, shot.action, shot.damage)
+          break
+        case 'spell':
+          spellHit(state, config, shot.spell, shot.damage, shot.instant)
+          break
+        case 'reflected':
+          damageBoss(state, shot.damage, config)
+          effect(state, 'reflection')
+          notice(state, config, '屏障反弹 · 星屑命中')
+          damagePosture(state, shot.postureDamage, config)
+          break
       }
-      break
+      if (!(shot.kind === 'weapon' && shot.weapon === 'staff' && shot.action === 'charge')) continue
+      shot.contacted = true
+    }
+    if (remaining === 0 || end.x < 0 || end.x > bounds.x || end.y < 0 || end.y > bounds.y) continue
+    shot.position = end
+    shot.remaining = remaining
+    state.projectiles.push(shot)
   }
 }
 
@@ -412,6 +429,8 @@ export function stepCombat(state: CombatState, input: CombatInput, config: GameC
     player.queued = null
     player.instantFrames = 0
     state.hitstop = 0
+    state.projectiles.length = 0
+    state.delayed.length = 0
     return
   }
 
@@ -422,6 +441,11 @@ export function stepCombat(state: CombatState, input: CombatInput, config: GameC
   }
 
   const bounds = arenaSize(config)
+  player.hp = Math.min(player.hp, config.player.maxHp)
+  player.stamina = Math.min(player.stamina, config.player.maxStamina)
+  player.mp = Math.min(player.mp, config.player.maxMp)
+  enemy.hp = Math.min(enemy.hp, config.enemy.maxHp)
+  enemy.posture = Math.min(enemy.posture, config.enemy.maxPosture)
   player.position = contain(player.position, bounds, config.player.radius)
   enemy.position = contain(enemy.position, bounds, config.enemy.radius)
   if (input.aim) player.facing = angleTo(player.position, input.aim, player.facing)
@@ -435,8 +459,16 @@ export function stepCombat(state: CombatState, input: CombatInput, config: GameC
   moveBody(enemy, { x: 0, y: 0 }, bounds, config.enemy.radius, { center: player.position, radius: config.player.radius })
 
   if (player.instantFrames > 0) player.instantFrames--
+  if (enemy.mark && --enemy.mark.remaining <= 0) enemy.mark = null
+  tickDelayedEffects(state, config)
   const enemyAction = enemy.action
-  resolvePlayerAction(state, config)
-  if (enemy.action === enemyAction) tickEnemy(state, config)
+  if (enemy.hp > 0) resolvePlayerAction(state, config)
+  if (enemy.hp > 0 && enemy.action === enemyAction) {
+    const frostScale = enemy.mark?.spell === 'frost' ? config.spells.frost.slowScale : 1
+    stepBoss(enemy, player.position, frostScale, config, (delta) => {
+      moveBody(enemy, delta, bounds, config.enemy.radius, { center: player.position, radius: config.player.radius }, false)
+    }, (move, facing) => fireBossMove(state, config, move, facing))
+  }
+  tickProjectiles(state, config, bounds)
   if (player.action) player.action.frame++
 }

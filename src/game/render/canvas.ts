@@ -1,14 +1,21 @@
 import { TICK_HZ } from '../config/combat'
 import type { GameConfig } from '../config/combat'
-import { arenaSize, enemyArea, playerSector, viewportSize } from '../core/combat'
+import { spells } from '../config/arsenal'
+import { bossMoves } from '../config/boss'
+import { bossArea } from '../core/boss'
+import { arenaSize, playerSector, viewportSize } from '../core/combat'
 import type { CombatEvent, CombatState } from '../core/combat'
 import { clamp, direction, halfAngle } from '../core/geometry'
 import type { Circle, Sector, Vec2 } from '../core/geometry'
 import { chargeReady, dodgeInvulnerable, perfectParry } from '../core/player-action'
+import type { Projectile } from '../core/projectile'
 
 const colors = { blue: '#77b4ff', red: '#ff6889' }
+const elements = { fire: '#ff9e66', frost: '#8bdcff', lightning: '#e8b5ff' }
 const impactColors: Record<CombatEvent['kind'], string> = {
   attack: '#f5ebff', charge: '#f5baf8', magic: '#bbb1ff', parry: '#c0f2ff', dodge: '#95ebef', received: '#ffacbf',
+  fireBurst: '#ff945e', frostShatter: '#a3eaff', lightningStrike: '#e8b5ff', thunder: '#a9b4ff',
+  echo: '#ffb687', shadow: '#aa85e9', reflection: '#8cf6ec',
 }
 type Flash = CombatEvent & { lifetime: number; remaining: number }
 
@@ -90,6 +97,125 @@ function drawRing(ctx: CanvasRenderingContext2D, position: Vec2, radius: number,
   ctx.restore()
 }
 
+function drawLane(ctx: CanvasRenderingContext2D, position: Vec2, facing: number, length: number, halfWidth: number, color: string): void {
+  ctx.save()
+  ctx.translate(Math.round(position.x), Math.round(position.y))
+  ctx.rotate(facing)
+  ctx.globalAlpha = 0.16
+  ctx.fillStyle = color
+  ctx.fillRect(0, -halfWidth, length, 2 * halfWidth)
+  ctx.globalAlpha = 0.95
+  ctx.strokeStyle = color
+  ctx.setLineDash([5, 4])
+  ctx.strokeRect(0, -halfWidth, length, 2 * halfWidth)
+  ctx.restore()
+}
+
+function drawBossTell(ctx: CanvasRenderingContext2D, enemy: CombatState['enemy'], config: GameConfig): void {
+  const { action, position } = enemy
+  if (!('move' in action) || action.phase === 'recovery') return
+  const { move, facing } = action
+  const color = colors[bossMoves[move].signal]
+  const winding = action.phase === 'windup'
+  const progress = clamp(action.elapsed / config.enemy.moves[move].windupFrames, 0, 1)
+  if (move === 'volley') {
+    if (winding) drawLane(ctx, position, facing, config.enemy.moves.volley.range, config.enemy.moves.volley.radius, color)
+    drawRing(ctx, position, config.enemy.radius + 5 + progress * 5, color, 0.9, 2)
+  } else if (move === 'dash' && winding) {
+    const tuning = config.enemy.moves.dash
+    const chill = enemy.mark?.spell === 'frost' ? config.spells.frost.slowScale : 1
+    const width = tuning.radius * Math.sin(Math.min(Math.PI / 2, halfAngle(tuning.angleDegrees)))
+    drawLane(ctx, position, facing, tuning.speed * chill / TICK_HZ * tuning.activeFrames + tuning.radius, width, color)
+  } else {
+    const area = bossArea(position, move, facing, config)
+    drawArea(ctx, area, color, winding ? 0.12 + 0.26 * progress : 0.53, winding)
+    if (move === 'chant') drawRing(ctx, position, area.radius * 0.65, color, winding ? 0.25 + 0.6 * progress : 0.9, 2)
+  }
+}
+
+function drawImpact(ctx: CanvasRenderingContext2D, flash: Flash, bodyRadius: number): void {
+  const progress = 1 - flash.remaining / flash.lifetime
+  const opacity = 1 - progress
+  const color = impactColors[flash.kind]
+  const { position } = flash
+  const x = Math.round(position.x)
+  const y = Math.round(position.y)
+  const radial = flash.kind === 'fireBurst' || flash.kind === 'frostShatter'
+  drawRing(ctx, position, flash.radius ?? bodyRadius + (radial ? 11 : 4) + progress * 20, color, opacity, 2)
+
+  ctx.save()
+  ctx.globalAlpha = opacity
+  ctx.strokeStyle = color
+  ctx.fillStyle = color
+  ctx.lineWidth = 2
+  if (flash.kind === 'lightningStrike' || flash.kind === 'thunder') {
+    ctx.beginPath()
+    ctx.moveTo(x + 6, y - 45)
+    ctx.lineTo(x - 5, y - 24)
+    ctx.lineTo(x + 4, y - 25)
+    ctx.lineTo(x, y)
+    ctx.stroke()
+  } else if (radial) {
+    const distance = bodyRadius + 16 + progress * 24
+    for (let i = 0; i < 7; i++) {
+      const ray = direction(i * Math.PI * 2 / 7 + (flash.kind === 'fireBurst' ? 0 : 0.22))
+      const tipX = Math.round(x + ray.x * distance)
+      const tipY = Math.round(y + ray.y * distance)
+      if (flash.kind === 'fireBurst') ctx.fillRect(tipX - 2, tipY - 3, 4, 6)
+      else {
+        ctx.beginPath()
+        ctx.moveTo(tipX, tipY - 5)
+        ctx.lineTo(tipX + 4, tipY + 3)
+        ctx.lineTo(tipX - 3, tipY + 5)
+        ctx.closePath()
+        ctx.fill()
+      }
+    }
+  } else if (flash.kind === 'shadow' && flash.from) {
+    ctx.setLineDash([6, 4])
+    ctx.beginPath()
+    ctx.moveTo(Math.round(flash.from.x), Math.round(flash.from.y))
+    ctx.lineTo(x, y)
+    ctx.stroke()
+  }
+  ctx.restore()
+}
+
+function drawProjectile(ctx: CanvasRenderingContext2D, shot: Projectile, debug: boolean): void {
+  const r = shot.radius
+  const piercing = shot.kind === 'weapon' && shot.weapon === 'staff' && shot.action === 'charge'
+  const wave = shot.kind === 'weapon' && shot.weapon === 'sword'
+  const color = shot.kind === 'spell' ? elements[shot.spell] : shot.kind === 'boss' ? colors.blue : shot.kind === 'reflected' ? '#8cf6ec'
+    : wave ? '#ebb9fd' : '#bdb4ff'
+  ctx.save()
+  ctx.translate(Math.round(shot.position.x), Math.round(shot.position.y))
+  ctx.rotate(shot.facing)
+  ctx.fillStyle = color
+  ctx.strokeStyle = color
+  if (wave) {
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.arc(-r * 0.5, 0, r, -1.17, 1.17)
+    ctx.stroke()
+  } else if (piercing || shot.kind === 'reflected' || (shot.kind === 'spell' && shot.spell === 'lightning')) {
+    ctx.fillRect(-r * 3, -2, r * 4, 4)
+    ctx.fillStyle = '#fbf8ff'
+    ctx.fillRect(-r, -1, r * 2, 2)
+  } else {
+    ctx.beginPath()
+    ctx.moveTo(r + 2, 0)
+    ctx.lineTo(0, -r)
+    ctx.lineTo(-r - 3, 0)
+    ctx.lineTo(0, r)
+    ctx.closePath()
+    ctx.fill()
+    ctx.fillStyle = '#fbf8ff'
+    ctx.fillRect(-1, -1, 3, 3)
+  }
+  ctx.restore()
+  if (debug) drawRing(ctx, shot.position, r, color, 0.48)
+}
+
 function drawAction(ctx: CanvasRenderingContext2D, state: CombatState, config: GameConfig): void {
   const { player } = state
   const action = player.action
@@ -108,14 +234,23 @@ function drawAction(ctx: CanvasRenderingContext2D, state: CombatState, config: G
     ctx.fillRect(x - 2, y - 2, 5, 6)
     ctx.fillRect(x - 1, y - 4, 3, 2)
   } else if (phase === 'active') {
-    const color = kind === 'parry' && !perfectParry(action, config) ? '#70939a' : impactColors[kind]
-    drawArea(ctx, playerSector(player, config[kind], facing), color, 0.18, kind === 'parry')
+    if (kind === 'attack' && action.weapon === 'sword') {
+      drawArea(ctx, playerSector(player, config.weapons.sword.attack, facing), impactColors.attack, 0.22)
+    } else if (kind === 'parry') {
+      const tuning = config.weapons[action.weapon].parry
+      const color = perfectParry(action, config) ? '#c0f2ff' : '#70939a'
+      if (action.weapon === 'staff') {
+        drawRing(ctx, player.position, config.player.radius + 7, color, 0.95, 2)
+        drawRing(ctx, player.position, config.player.radius + 11, color, 0.52)
+      }
+      drawArea(ctx, playerSector(player, tuning, facing), color, 0.12, true)
+    }
   } else {
     const aim = direction(facing)
     const reach = config.player.radius + 11
     const x = Math.round(player.position.x + aim.x * reach)
     const y = Math.round(player.position.y + aim.y * reach)
-    ctx.fillStyle = impactColors[kind]
+    ctx.fillStyle = kind === 'magic' ? elements[action.spell] : impactColors[kind]
     ctx.fillRect(x - 2, y - 2, 5, 5)
     if (kind === 'charge' || chargeReady(action, config)) drawRing(ctx, player.position, reach, '#eca9f5', 0.75)
   }
@@ -156,7 +291,7 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
       for (const event of events) {
         const lifetime = config.feedback.flashFrames
         if (lifetime > 0) flashes.push({ ...event, lifetime, remaining: lifetime })
-        const amplitude = config.impact[event.kind].shakePixels
+        const amplitude = event.kind in config.impact ? config.impact[event.kind as keyof GameConfig['impact']].shakePixels : 0
         if (amplitude > 0 && config.feedback.shakeFrames > 0) {
           shake = { lifetime: config.feedback.shakeFrames, remaining: config.feedback.shakeFrames, amplitude }
         }
@@ -192,13 +327,8 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
       drawGround(ctx, bounds)
 
       const action = enemy.action
-      const telegraph = 'move' in action && enemy.hp > 0 && player.hp > 0
-      if (telegraph) {
-        const area = enemyArea(enemy.position, action.move, action.facing, config)
-        const fraction = clamp(action.elapsed / config[action.move].windupFrames, 0, 1)
-        const alpha = action.phase === 'windup' ? 0.14 + 0.2 * fraction : 0.5
-        drawArea(ctx, area, colors[action.move], alpha, action.phase === 'windup')
-      }
+      const telegraph = 'move' in action && action.phase !== 'recovery' && enemy.hp > 0 && player.hp > 0
+      if (telegraph) drawBossTell(ctx, enemy, config)
 
       drawAction(ctx, state, config)
       if (player.instantFrames > 0) {
@@ -206,32 +336,53 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
         drawRing(ctx, player.position, config.player.radius + 12, '#86d9ff', 0.34)
       }
       for (const flash of flashes) {
-        const progress = 1 - flash.remaining / flash.lifetime
-        const bodyRadius = config[flash.target].radius
-        drawRing(ctx, flash.position, bodyRadius + 4 + progress * 20, impactColors[flash.kind], 1 - progress, 2)
+        drawImpact(ctx, flash, config[flash.target].radius)
+      }
+      for (const pending of state.delayed) {
+        if (pending.kind === 'echo') drawRing(ctx, pending.position, config.engravings.echo.radius, '#ffb687', 0.46)
+        else drawActor(ctx, pending.position, 0, config.player.radius, '#b989ee', '#4a3764')
       }
 
       const enemyBehindPlayer = enemy.position.y < player.position.y
       const drawEnemy = () => {
         const downed = enemy.hp === 0 || action.phase === 'vulnerable'
         const flash = flashes.some((event) => event.target === 'enemy' && event.remaining > event.lifetime / 2)
-        const light = flash ? '#fff3ff' : downed ? '#f2c291' : telegraph ? colors[action.move]
+        const light = flash ? '#fff3ff' : downed ? '#f2c291' : telegraph ? colors[bossMoves[action.move].signal]
           : action.phase === 'parried' ? '#a0dbf5' : '#caa2dc'
         drawActor(ctx, enemy.position, telegraph ? action.facing : Math.PI, config.enemy.radius, light, downed ? '#765b76' : '#624575', downed)
+        if (!downed) {
+          const x = Math.round(enemy.position.x)
+          const y = Math.round(enemy.position.y) - config.enemy.radius
+          ctx.fillStyle = light
+          ctx.fillRect(x - 7, y - 6, 3, 5)
+          ctx.fillRect(x + 4, y - 6, 3, 5)
+        }
+        if (enemy.mark && enemy.hp > 0) {
+          ctx.fillStyle = elements[enemy.mark.spell]
+          ctx.font = 'bold 10px sans-serif'
+          ctx.textAlign = 'center'
+          ctx.fillText(spells[enemy.mark.spell].icon, Math.round(enemy.position.x), Math.round(enemy.position.y) - config.enemy.radius - 12)
+        }
       }
       if (enemyBehindPlayer) drawEnemy()
       const charging = chargeReady(player.action, config) || player.action?.kind === 'charge'
       const flash = flashes.some((event) => event.target === 'player' && event.remaining > event.lifetime / 2)
-      const light = player.hp === 0 ? '#625b6a' : flash ? '#fff5f8' : charging ? '#efb6fa' : '#efe6df'
+      const staff = state.build.weapon === 'staff'
+      const light = player.hp === 0 ? '#625b6a' : flash ? '#fff5f8' : charging ? '#efb6fa' : staff ? '#bac9ff' : '#efe6df'
       const facing = player.action?.facing ?? player.facing
       drawActor(ctx, player.position, facing, config.player.radius, light, player.action?.kind === 'dodge' ? '#536591' : '#81738f')
       if (!enemyBehindPlayer) drawEnemy()
+      for (const shot of state.projectiles) drawProjectile(ctx, shot, config.debug.shapes)
 
       if (config.debug.shapes) {
         drawArea(ctx, { center: player.position, radius: config.player.radius }, '#85ddbb', 0.05)
         drawArea(ctx, { center: enemy.position, radius: config.enemy.radius }, '#ddacfb', 0.05)
-        const params = charging ? config.charge : config.attack
-        drawArea(ctx, playerSector(player, params), '#e5d6fc', 0, true)
+        if (staff || charging) {
+          const tuning = charging ? config.weapons[state.build.weapon].charge : config.weapons.staff.attack
+          drawLane(ctx, player.position, facing, tuning.range, tuning.radius, '#e5d6fc')
+        } else {
+          drawArea(ctx, playerSector(player, config.weapons.sword.attack), '#e5d6fc', 0, true)
+        }
       }
       ctx.restore()
     },

@@ -19,6 +19,66 @@ body { margin: 0; }
   gap: 16px;
   grid-template-rows: auto minmax(400px, 1fr) auto;
 }
+.shell:has(.build-screen:not([hidden])) { height: auto; min-height: 100dvh; grid-template-rows: auto 1fr; }
+
+.build-screen {
+  width: min(1100px, 100%);
+  margin: clamp(12px, 4vh, 44px) auto 26px;
+}
+
+.build-form {
+  display: grid;
+  gap: 21px;
+  padding: clamp(16px, 4vw, 42px);
+  border: 1px solid #473952;
+  background: radial-gradient(ellipse at 100% 0, #2a2134, transparent 58%), #191720;
+  box-shadow: inset 0 3px #8f6f9c;
+}
+
+.build-header { border-bottom: 1px solid #483b50; padding-bottom: 18px; }
+.build-header p { margin: 0 0 6px; color: #c4aed0; font-size: 13px; }
+.build-header p span { color: #8d7599; }
+.build-header h2, .battle-result h2 { margin: 0; font-family: "Songti SC", "SimSun", serif; font-size: clamp(25px, 3vw, 37px); letter-spacing: .08em; }
+.build-form fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.build-form legend { margin-bottom: 9px; padding: 0; font-size: 15px; font-weight: 600; }
+.build-form legend small { margin-left: 6px; color: #b7a6c0; font-size: 12px; font-weight: 400; }
+.choice-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.weapon-options .choice-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: start;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 72px;
+  padding: 10px 12px;
+  border: 1px solid #473c50;
+  background: #221d2a;
+  cursor: pointer;
+}
+.choice input { margin: 0; accent-color: #d8b4ed; }
+.choice strong { font-size: 14px; }
+.choice span { grid-column: 2; color: #c4b8cd; font-size: 12px; line-height: 1.55; }
+.choice:hover { background: #2c2435; }
+.choice:has(:checked) { border-color: #b28ac2; background: #35283e; }
+.choice:has(:focus-visible) { outline: 2px solid #d2a8ed; outline-offset: 2px; }
+.choice[data-choice="fire"] strong, [data-element="fire"] { color: #ffac80; }
+.choice[data-choice="frost"] strong, [data-element="frost"] { color: #9ee1ff; }
+.choice[data-choice="lightning"] strong, [data-element="lightning"] { color: #e4c2ff; }
+.build-submit { display: flex; justify-content: flex-end; }
+.build-submit button {
+  display: inline-flex;
+  gap: 18px;
+  align-items: center;
+  padding: 10px 18px;
+  border: 1px solid #d7b7e8;
+  background: #ccb1df;
+  color: #1e1527;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.build-submit button:hover { background: #e7cef5; }
 
 .masthead, .actions, .controls, .readout {
   display: flex;
@@ -53,10 +113,15 @@ h1 { margin: 0; font-family: "Songti SC", "SimSun", serif; font-size: clamp(22px
   flex: 1;
   min-width: 0;
   display: grid;
-  grid-template-rows: auto minmax(278px, 1fr) auto;
+  grid-template-rows: auto auto minmax(270px, 1fr) auto;
   border: 1px solid #3b3446;
   background: #18161e;
 }
+.build-hud { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 7px 16px; border-bottom: 1px solid #3b3446; font-size: 12px; }
+.build-hud > span, .build-hud li { padding: 3px 7px; border: 1px solid #493b56; background: #241e2e; }
+.build-hud ol { margin: 0; padding: 0; list-style: none; display: flex; gap: 4px; }
+.build-hud li.empty { color: #95869e; border-style: dashed; }
+.boss-mark { margin-left: auto; font-variant-numeric: tabular-nums; }
 
 .hud {
   display: grid;
@@ -131,6 +196,17 @@ canvas {
   pointer-events: none;
 }
 
+.battle-result {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 22px;
+  background: #120e19d9;
+}
+
 .debug-pane {
   width: 278px;
   flex: none;
@@ -152,4 +228,5 @@ kbd { padding: 2px 5px; border: 1px solid #484052; border-radius: 3px; backgroun
   .shell { width: calc(100% - 24px); }
   .battlefield { position: relative; }
   .debug-pane { position: absolute; right: 0; top: 0; bottom: 0; width: min(278px, 100%); }
+  .choice-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

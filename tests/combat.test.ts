@@ -1,12 +1,16 @@
 import { describe, expect, test } from 'vitest'
 import { createConfig } from '../src/game/config/combat'
-import type { EnemyMove } from '../src/game/config/combat'
+import type { BossMove } from '../src/game/config/boss'
 import { arenaSize, createCombat, stepCombat } from '../src/game/core/combat'
 import type { CombatInput } from '../src/game/core/combat'
 
 function practice(withImpacts = false) {
   const config = createConfig()
+  config.enemy.maxHp = 180
   config.stamina.regenPerSecond = 0
+  config.enemy.moveSpeed = 0
+  config.spells.fire.speed = 6000
+  config.weapons.sword.charge.speed = 6000
   config.debug.enemyPaused = true
   if (!withImpacts) {
     for (const impact of Object.values(config.impact)) {
@@ -14,7 +18,7 @@ function practice(withImpacts = false) {
       impact.knockbackDistance = 0
     }
   }
-  const state = createCombat(config)
+  const state = createCombat(config, { weapon: 'sword', spell: 'fire', engravings: [] })
   const { player, enemy } = state
 
   function tick(input: Partial<CombatInput> = {}, frames = 1) {
@@ -28,20 +32,20 @@ function practice(withImpacts = false) {
 
   function tap(aim = enemy.position) {
     tick({ attackPressed: true, attackReleased: true, aim })
-    tick({}, config.attack.windupFrames)
+    tick({}, config.weapons.sword.attack.windupFrames)
   }
 
   function charge() {
     tick({ attackPressed: true, attackHeld: true, aim: enemy.position })
-    tick({ attackHeld: true }, config.charge.holdFrames - 1)
+    tick({ attackHeld: true }, config.weapons.sword.charge.holdFrames - 1)
     tick({ attackReleased: true })
-    tick({}, config.charge.windupFrames)
+    tick({}, config.weapons.sword.charge.windupFrames)
   }
 
-  function incoming(move: EnemyMove, framesBeforeImpact: number) {
+  function incoming(move: BossMove, framesBeforeImpact: number) {
     config.debug.enemyPaused = false
     config.debug.enemyMode = move
-    tick({}, config.enemy.idleFrames + config[move].windupFrames - framesBeforeImpact)
+    tick({}, config.enemy.idleFrames + config.enemy.moves[move].windupFrames - framesBeforeImpact)
   }
 
   return { config, state, player, enemy, tick, untilFree, tap, charge, incoming }
@@ -53,7 +57,7 @@ describe('动作响应与取消', () => {
     tick({ attackPressed: true, attackHeld: true, aim: enemy.position })
     expect(player.action).toMatchObject({ kind: 'attack', phase: 'windup' })
     tick({ attackReleased: true })
-    tick({}, config.attack.windupFrames - 2)
+    tick({}, config.weapons.sword.attack.windupFrames - 2)
     expect(enemy.hp).toBe(180)
     tick()
     expect(enemy.hp).toBe(168)
@@ -67,13 +71,13 @@ describe('动作响应与取消', () => {
   test('超过普攻前摇仍持续按住时保持蓄力，达到阈值松手才扣精', () => {
     const { player, enemy, config, tick } = practice()
     tick({ attackPressed: true, attackHeld: true, aim: enemy.position })
-    tick({ attackHeld: true }, config.charge.holdFrames - 1)
+    tick({ attackHeld: true }, config.weapons.sword.charge.holdFrames - 1)
     expect(enemy.hp).toBe(180)
     expect(player.stamina).toBe(100)
     tick({ attackReleased: true })
     expect(player.action).toMatchObject({ kind: 'charge', phase: 'windup' })
     expect(player.stamina).toBe(70)
-    tick({}, config.charge.windupFrames)
+    tick({}, config.weapons.sword.charge.windupFrames)
     expect(enemy.hp).toBe(152)
     expect(enemy.posture).toBe(72)
   })
@@ -81,7 +85,7 @@ describe('动作响应与取消', () => {
   test('长按阈值前一帧松手，已走完前摇的普攻同帧命中', () => {
     const { player, enemy, config, tick } = practice()
     tick({ attackPressed: true, attackHeld: true, aim: enemy.position })
-    tick({ attackHeld: true }, config.charge.holdFrames - 2)
+    tick({ attackHeld: true }, config.weapons.sword.charge.holdFrames - 2)
     tick({ attackReleased: true })
     expect(enemy.hp).toBe(168)
     expect(player.stamina).toBe(100)
@@ -94,13 +98,13 @@ describe('动作响应与取消', () => {
     tick({ attackPressed: true, attackReleased: true, aim: enemy.position })
     tick(command)
     expect(player.action).toMatchObject({ kind: 'attack', phase: 'windup' })
-    tick({}, config.attack.windupFrames - 2)
+    tick({}, config.weapons.sword.attack.windupFrames - 2)
     tick(command)
     expect(player.action).toMatchObject({ kind: 'attack', phase: 'active' })
-    tick({}, config.attack.activeFrames - 1)
+    tick({}, config.weapons.sword.attack.activeFrames - 1)
     tick(command)
     expect(player.action).toMatchObject({ kind: 'attack', phase: 'recovery' })
-    const cancelFrame = Math.ceil(config.attack.recoveryFrames / 2)
+    const cancelFrame = Math.ceil(config.weapons.sword.attack.recoveryFrames / 2)
     tick({}, cancelFrame - 2)
     tick(command)
     expect(player.action).toMatchObject({ kind: 'attack', phase: 'recovery' })
@@ -121,7 +125,7 @@ describe('动作响应与取消', () => {
 })
 
 describe('精准闪避与完美弹反', () => {
-  test.each(['blue', 'red'] as const)('闪避精准窗抵挡 %s 并回少量魔力、开启瞬时咏唱', (move) => {
+  test.each(['arc', 'chant'] as const)('闪避精准窗抵挡 %s 并回少量魔力、开启瞬时咏唱', (move) => {
     const { player, enemy, config, tick, incoming } = practice()
     player.mp = 0
     incoming(move, 3)
@@ -133,10 +137,10 @@ describe('精准闪避与完美弹反', () => {
     expect(enemy.posture).toBe(100)
   })
 
-  test.each([[1, 60], [2, 100], [12, 60]])('绯红命中在闪避第 %i 帧时按无敌边界结算', (frames, hp) => {
+  test.each([[1, 58], [2, 100], [12, 58]])('绯红命中在闪避第 %i 帧时按无敌边界结算', (frames, hp) => {
     const { player, tick, incoming } = practice()
     player.mp = 0
-    incoming('red', frames)
+    incoming('chant', frames)
     tick({ dodge: true, move: { x: 1, y: 0 } })
     tick({}, frames - 1)
     expect(player.hp).toBe(hp)
@@ -147,8 +151,8 @@ describe('精准闪避与完美弹反', () => {
   test('闪避从绯红判定外经过时不产生精准奖励', () => {
     const { player, config, tick, incoming } = practice()
     player.mp = 0
-    config.red.radius = 20
-    incoming('red', 3)
+    config.enemy.moves.chant.radius = 20
+    incoming('chant', 3)
     tick({ dodge: true, move: { x: -1, y: 0 } })
     tick({}, 2)
     expect(player.hp).toBe(100)
@@ -161,8 +165,8 @@ describe('精准闪避与完美弹反', () => {
     player.mp = 0
     player.stamina = 50
     config.magic.mpCost = 37
-    config.parry.mpGain = 4
-    incoming('blue', 3)
+    config.weapons.sword.parry.mpGain = 4
+    incoming('arc', 3)
     tick({ parry: true, aim: enemy.position })
     tick({}, 2)
     expect(player.hp).toBe(100)
@@ -175,13 +179,13 @@ describe('精准闪避与完美弹反', () => {
     expect(player.stamina).toBe(82)
     tick({ magic: true, aim: enemy.position })
     expect(player.mp).toBe(0)
-    expect(enemy.hp).toBe(158)
+    expect(enemy.hp).toBe(161)
   })
 
   test.each([
-    { move: 'blue', frames: 1, facingEnemy: true, hp: 78 },
-    { move: 'blue', frames: 3, facingEnemy: false, hp: 78 },
-    { move: 'red', frames: 3, facingEnemy: true, hp: 60 },
+    { move: 'arc', frames: 1, facingEnemy: true, hp: 78 },
+    { move: 'arc', frames: 3, facingEnemy: false, hp: 78 },
+    { move: 'chant', frames: 3, facingEnemy: true, hp: 58 },
   ] as const)('$move 弹反错时、错向或招式不可弹反时承伤并只扣一次精力', ({ move, frames, facingEnemy, hp }) => {
     const { player, enemy, tick, incoming, untilFree } = practice()
     incoming(move, frames)
@@ -202,11 +206,11 @@ describe('施法、易伤与血瓶', () => {
     expect(enemy.hp).toBe(180)
     expect(player.mp).toBe(60)
     tick()
-    expect(enemy.hp).toBe(158)
+    expect(enemy.hp).toBe(161)
     expect(player.mp).toBe(40)
     untilFree()
 
-    incoming('red', 3)
+    incoming('chant', 3)
     tick({ dodge: true, move: { x: 1, y: 0 } })
     tick({}, 2)
     untilFree()
@@ -215,7 +219,7 @@ describe('施法、易伤与血瓶', () => {
     tick({ magic: true, aim: enemy.position })
     expect(player.instantFrames).toBe(0)
     expect(player.mp).toBe(28)
-    expect(enemy.hp).toBe(136)
+    expect(enemy.hp).toBe(142)
     tick({}, config.magic.activeFrames - 1)
     tick({ dodge: true })
     expect(player.action).toMatchObject({ kind: 'magic', phase: 'recovery' })
@@ -229,7 +233,7 @@ describe('施法、易伤与血瓶', () => {
   test('过期的瞬时咏唱机会恢复常规前摇', () => {
     const { player, enemy, config, tick, incoming, untilFree } = practice()
     config.magic.instantFrames = 25
-    incoming('red', 3)
+    incoming('chant', 3)
     tick({ dodge: true, move: { x: 1, y: 0 } })
     tick({}, 2)
     untilFree()
@@ -244,7 +248,7 @@ describe('施法、易伤与血瓶', () => {
   test('在瞬时咏唱窗最后一帧缓冲施法，闪避结束后仍以瞬发结算', () => {
     const { player, enemy, config, tick, incoming } = practice()
     config.magic.instantFrames = 11
-    incoming('red', 3)
+    incoming('chant', 3)
     tick({ dodge: true, move: { x: 1, y: 0 } })
     tick({}, 12)
     expect(player.instantFrames).toBe(1)
@@ -253,14 +257,14 @@ describe('施法、易伤与血瓶', () => {
     expect(player.instantFrames).toBe(0)
     tick({}, 3)
     expect(player.action).toMatchObject({ kind: 'magic', phase: 'active', instant: true })
-    expect(enemy.hp).toBe(158)
+    expect(enemy.hp).toBe(161)
     expect(player.mp).toBe(40)
   })
 
   test('架势归零打断前兆，易伤放大斩击与魔法，倒地结束回满架势', () => {
     const { enemy, config, tick, charge, tap, untilFree } = practice()
     config.debug.enemyPaused = false
-    config.blue.windupFrames = 160
+    config.enemy.moves.arc.windupFrames = 160
     enemy.posture = 28
     tick({}, config.enemy.idleFrames)
     expect(enemy.action.phase).toBe('windup')
@@ -274,7 +278,7 @@ describe('施法、易伤与血瓶', () => {
     untilFree()
     tick({ magic: true, aim: enemy.position })
     tick({}, config.magic.windupFrames)
-    expect(enemy.hp).toBe(101)
+    expect(enemy.hp).toBe(105.5)
     tick({}, config.enemy.vulnerableFrames - enemy.action.elapsed - 1)
     expect(enemy.action.phase).toBe('vulnerable')
     tick()
@@ -285,7 +289,7 @@ describe('施法、易伤与血瓶', () => {
   test('弹反削空架势时直接进入倒地易伤', () => {
     const { enemy, tick, incoming } = practice()
     enemy.posture = 40
-    incoming('blue', 3)
+    incoming('arc', 3)
     tick({ parry: true, aim: enemy.position })
     tick({}, 2)
     expect(enemy.posture).toBe(0)
@@ -322,7 +326,7 @@ describe('施法、易伤与血瓶', () => {
   test('喝药前摇受击会中断，不治疗也不扣血瓶', () => {
     const { player, tick, incoming } = practice()
     player.hp = 75
-    incoming('blue', 8)
+    incoming('arc', 8)
     tick({ potion: true })
     tick({}, 7)
     expect(player.action).toBeNull()
@@ -366,18 +370,19 @@ describe('竞技场与打击结算', () => {
     expect(player.position).toEqual({ x: 888, y: 496 })
   })
 
-  test('默认冷蓝绯红交替，暂停冻结前兆，无敌开关拦截伤害', () => {
+  test('单招练习按选招切换，暂停冻结前兆，无敌开关拦截伤害', () => {
     const { player, enemy, config, tick } = practice()
     config.debug.enemyPaused = false
     tick({}, config.enemy.idleFrames)
-    expect(enemy.action).toMatchObject({ phase: 'windup', move: 'blue' })
+    expect(enemy.action).toMatchObject({ phase: 'windup', move: 'arc' })
     config.debug.enemyPaused = true
-    tick({}, config.blue.windupFrames + 10)
-    expect(enemy.action).toMatchObject({ phase: 'windup', move: 'blue', elapsed: 0 })
+    tick({}, config.enemy.moves.arc.windupFrames + 10)
+    expect(enemy.action).toMatchObject({ phase: 'windup', move: 'arc', elapsed: 0 })
     config.debug.enemyPaused = false
     config.debug.invincible = true
-    tick({}, config.blue.windupFrames + config.enemy.previewFrames + config.enemy.idleFrames)
-    expect(enemy.action).toMatchObject({ phase: 'windup', move: 'red' })
+    config.debug.enemyMode = 'chant'
+    tick({}, config.enemy.moves.arc.windupFrames + config.enemy.moves.arc.activeFrames + config.enemy.moves.arc.recoveryFrames + config.enemy.idleFrames)
+    expect(enemy.action).toMatchObject({ phase: 'windup', move: 'chant' })
     expect(player.hp).toBe(100)
   })
 })

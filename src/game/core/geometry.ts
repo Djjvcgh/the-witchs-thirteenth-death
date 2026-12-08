@@ -25,6 +25,26 @@ export function direction(angle: number): Vec2 {
   return { x: Math.cos(angle), y: Math.sin(angle) }
 }
 
+export function angleTo(origin: Vec2, target: Vec2, fallback: number): number {
+  if (target.x === origin.x && target.y === origin.y) return fallback
+  return Math.atan2(target.y - origin.y, target.x - origin.x)
+}
+
+export function segmentCircleContact(start: Vec2, end: Vec2, circle: Circle): Vec2 | undefined {
+  const ox = start.x - circle.center.x
+  const oy = start.y - circle.center.y
+  const c = ox * ox + oy * oy - circle.radius * circle.radius
+  if (c <= 0) return start
+  const dx = end.x - start.x
+  const dy = end.y - start.y
+  const a = dx * dx + dy * dy
+  const b = ox * dx + oy * dy
+  const discriminant = b * b - a * c
+  if (a === 0 || b >= 0 || discriminant < 0) return undefined
+  const time = (-b - Math.sqrt(discriminant)) / a
+  return time <= 1 ? { x: start.x + time * dx, y: start.y + time * dy } : undefined
+}
+
 export function halfAngle(angleDegrees: number): number {
   return angleDegrees * Math.PI / 360
 }

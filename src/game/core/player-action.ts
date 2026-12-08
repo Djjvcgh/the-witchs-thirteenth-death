@@ -1,20 +1,26 @@
 import type { GameConfig } from '../config/combat'
+import type { SpellId, WeaponId } from '../config/arsenal'
+import type { Vec2 } from './geometry'
 
 type Phase = 'windup' | 'active' | 'recovery'
 type Action = { phase: Phase; frame: number; facing: number; resolved: boolean }
 
 export type PlayerAction = Action & (
-  | { kind: 'attack'; release: 'attack' | 'charge' | null }
-  | { kind: 'magic'; instant: boolean; cost: number }
-  | { kind: 'charge' }
+  | { kind: 'attack'; weapon: WeaponId; release: 'attack' | 'charge' | null }
+  | { kind: 'magic'; instant: boolean; cost: number; spell: SpellId; aim: Vec2 | undefined }
+  | { kind: 'charge'; weapon: WeaponId }
   | { kind: 'potion' }
-  | { kind: 'parry' }
+  | { kind: 'parry'; weapon: WeaponId }
   | { kind: 'dodge' }
 )
 
+export function actionTiming(action: Exclude<PlayerAction, { kind: 'dodge' }>, config: GameConfig) {
+  return 'weapon' in action ? config.weapons[action.weapon][action.kind] : config[action.kind]
+}
+
 export function phaseFrames(action: PlayerAction, config: GameConfig): number {
   if (action.kind === 'dodge') return config.dodge.frames
-  const timing = config[action.kind]
+  const timing = actionTiming(action, config)
   switch (action.phase) {
     case 'windup': return timing.windupFrames
     case 'active': return timing.activeFrames
@@ -23,13 +29,14 @@ export function phaseFrames(action: PlayerAction, config: GameConfig): number {
 }
 
 export function canCancelAttack(action: PlayerAction | null, config: GameConfig): boolean {
-  return action?.kind === 'attack' && action.phase === 'recovery'
-    && action.frame >= Math.ceil(config.attack.recoveryFrames * config.attack.cancelFrom)
+  if (action?.kind !== 'attack' || action.phase !== 'recovery') return false
+  const timing = config.weapons[action.weapon].attack
+  return action.frame >= Math.ceil(timing.recoveryFrames * timing.cancelFrom)
 }
 
 export function chargeReady(action: PlayerAction | null, config: GameConfig): boolean {
   return action?.kind === 'attack' && action.phase === 'windup' && action.release === null
-    && action.frame >= config.charge.holdFrames
+    && action.frame >= config.weapons[action.weapon].charge.holdFrames
 }
 
 function within(frame: number, start: number, frames: number): boolean {
@@ -46,6 +53,7 @@ export function perfectDodge(action: PlayerAction | null, config: GameConfig): b
 }
 
 export function perfectParry(action: PlayerAction | null, config: GameConfig): boolean {
-  return action?.kind === 'parry' && action.phase === 'active'
-    && within(action.frame, config.parry.perfectStart, config.parry.perfectFrames)
+  if (action?.kind !== 'parry' || action.phase !== 'active') return false
+  const timing = config.weapons[action.weapon].parry
+  return within(action.frame, timing.perfectStart, timing.perfectFrames)
 }

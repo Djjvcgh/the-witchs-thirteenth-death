@@ -1,102 +1,132 @@
 import { Pane } from 'tweakpane'
 import type { FolderApi } from '@tweakpane/core'
+import { ENGRAVING_SLOTS, engravings, spells, weapons } from '../game/config/arsenal'
+import type { EngravingId } from '../game/config/arsenal'
+import { bossMoveIds, bossMoves } from '../game/config/boss'
+import type { BossMode } from '../game/config/boss'
 import type { GameConfig } from '../game/config/combat'
+import { defaultBuild, normalizeBuild } from '../game/core/build'
+import type { Build } from '../game/core/build'
 
-function numberControls<T extends object>(folder: FolderApi, target: T, specs: [keyof T, string, number, number, number?][]) {
-  for (const [key, label, min, max, step = 1] of specs) {
+type NumericControl = [label: string, min: number, max: number, step?: number]
+const tuningControls: Record<string, NumericControl> = {
+  windupFrames: ['前摇·帧', 0, 180], activeFrames: ['判定·帧', 1, 120], recoveryFrames: ['后摇·帧', 1, 180],
+  holdFrames: ['蓄力门槛·帧', 1, 120], moveScale: ['动作移速倍率', 0, 1, 0.01], cancelFrom: ['后摇可取消比例', 0, 1, 0.05],
+  radius: ['判定半径', 1, 180], angleDegrees: ['扇角', 10, 360], damage: ['伤害', 0, 180],
+  range: ['飞行距离 / 范围', 1, 640], speed: ['速度', 1, 960], mpGain: ['回魔', 0, 60],
+  staminaCost: ['耗精', 0, 100], postureDamage: ['削架势', 0, 100], mpScale: ['施法耗魔倍率', 0, 1, 0.01],
+  perfectStart: ['精准窗起点', 0, 89], perfectFrames: ['精准窗·帧', 0, 90],
+  failureCost: ['失败耗精', 0, 100], staminaGain: ['成功回精', 0, 100],
+  reflectionDamage: ['反弹伤害', 0, 100], reflectionPosture: ['反弹削架势', 0, 100],
+  reflectionRange: ['反弹射程', 1, 720], reflectionSpeed: ['反弹速度', 1, 960],
+  mpCost: ['施法耗魔', 0, 60], instantFrames: ['瞬时咏唱·帧', 1, 360],
+  markFrames: ['印记·帧', 1, 600], burstDamage: ['引爆伤害', 0, 180], slowScale: ['冰霜移速倍率', 0, 1, 0.01],
+  shatterPosture: ['粉碎削架势', 0, 100], strikeDamage: ['落雷伤害', 0, 180],
+  delayFrames: ['延迟·帧', 1, 180], heal: ['命中回血', 0, 60], gain: ['额外回魔', 0, 60],
+  viewportWidth: ['画布基准', 480, 640], sizeRatio: ['场地倍率', 1.3, 1.5, 0.05],
+  followRate: ['跟随响应', 1, 20], enemyWeight: ['敌人权重', 0, 0.5, 0.01],
+  moveSpeed: ['移动速度', 0, 320], maxHp: ['生命上限', 1, 1000],
+  maxStamina: ['精力上限', 1, 200], maxMp: ['魔力上限', 1, 200],
+  regenPerSecond: ['每秒回精', 0, 80], regenDelayFrames: ['回精延迟·帧', 0, 180], bufferFrames: ['输入缓冲·帧', 1, 30],
+  frames: ['位移·帧', 1, 36], invulnerableStart: ['无敌起点', 0, 35], invulnerableFrames: ['无敌·帧', 0, 36],
+  charges: ['开场口数（重置生效）', 0, 8], healFraction: ['生命回复比例', 0, 1, 0.01],
+  idleFrames: ['招式间隔·帧', 1, 180], approachDistance: ['贴近距离', 16, 180], pressureDistance: ['远距判定', 24, 300],
+  parriedFrames: ['被弹硬直·帧', 1, 180], vulnerableFrames: ['倒地易伤·帧', 1, 360], vulnerability: ['易伤倍率', 1, 3, 0.05],
+  maxPosture: ['架势上限', 1, 300], shots: ['发射次数', 1, 8], intervalFrames: ['连射间隔·帧', 1, 90],
+  knockbackFrames: ['击退持续·帧', 1, 36], shakeFrames: ['震屏持续·帧', 0, 60], flashFrames: ['高光持续·帧', 0, 60],
+  noticeFrames: ['文字提示·帧', 1, 180], hitstopFrames: ['顿帧·帧', 0, 30], knockbackDistance: ['击退距离', 0, 60], shakePixels: ['震屏强度', 0, 12],
+}
+
+function numbers<T extends object>(folder: FolderApi, target: T, skip: readonly (keyof T)[] = []) {
+  for (const key of Object.keys(target) as (keyof T)[]) {
+    if (typeof target[key] !== 'number' || skip.includes(key)) continue
+    const [label, min, max, step = 1] = tuningControls[String(key)]
     folder.addBinding(target, key, { label, min, max, step })
   }
 }
 
-type ActionTiming = { windupFrames: number; activeFrames: number; recoveryFrames: number; moveScale: number }
-
-function actionTiming(folder: FolderApi, target: ActionTiming) {
-  numberControls(folder, target, [
-    ['windupFrames', '前摇·帧', 1, 120], ['activeFrames', '判定·帧', 1, 90],
-    ['recoveryFrames', '后摇·帧', 1, 120], ['moveScale', '动作移速倍率', 0, 1, 0.01],
-  ])
+function labels<T extends string>(catalog: Record<T, { name: string }>): Record<string, T> {
+  return Object.fromEntries(Object.entries<{ name: string }>(catalog).map(([key, data]) => [data.name, key as T]))
 }
 
-export function createDebugPane(container: HTMLElement, config: GameConfig): void {
-  const pane = new Pane({ title: 'M2 战斗调试', container })
+export function createDebugPane(container: HTMLElement, config: GameConfig, changeBuild: (build: Build) => void) {
+  const pane = new Pane({ title: 'M3 战斗调试', container })
+  const folder = (title: string) => pane.addFolder({ title, expanded: false })
   const practice = pane.addFolder({ title: '叠层与练功' })
+  const options: Record<string, BossMode> = { 自动选招: 'auto', ...labels(bossMoves) }
   practice.addBinding(config.debug, 'shapes', { label: '判定框' })
   practice.addBinding(config.debug, 'states', { label: '状态机' })
   practice.addBinding(config.debug, 'invincible', { label: '玩家无敌' })
-  practice.addBinding(config.debug, 'enemyPaused', { label: '暂停测试敌' })
-  practice.addBinding(config.debug, 'enemyMode', {
-    label: '招式循环',
-    options: { 红蓝交替: 'alternate', 仅冷蓝: 'blue', 仅绯红: 'red' },
-  })
+  practice.addBinding(config.debug, 'enemyPaused', { label: '暂停首领 AI' })
+  practice.addBinding(config.debug, 'enemyMode', { label: '招式循环', options })
 
-  const view = pane.addFolder({ title: '画布与镜头' })
+  const gear = pane.addFolder({ title: '实战构筑（最多三枚刻印）' })
+  const equipped = { weapon: defaultBuild.weapon, spell: defaultBuild.spell }
+  const ids = Object.keys(engravings) as EngravingId[]
+  const checked = Object.fromEntries(ids.map((id) => [id, false])) as Record<EngravingId, boolean>
+  let syncing = false
+  const sync = (build: Build) => {
+    syncing = true
+    equipped.weapon = build.weapon
+    equipped.spell = build.spell
+    for (const id of ids) checked[id] = build.engravings.includes(id)
+    const full = build.engravings.length >= ENGRAVING_SLOTS
+    for (const [id, binding] of locks) binding.disabled = full && !checked[id]
+    gear.refresh()
+    syncing = false
+  }
+  const commit = () => {
+    if (syncing) return
+    const build = normalizeBuild({ ...equipped, engravings: ids.filter((id) => checked[id]) })
+    sync(build)
+    changeBuild(build)
+  }
+  gear.addBinding(equipped, 'weapon', { label: '武器', options: labels(weapons) }).on('change', commit)
+  gear.addBinding(equipped, 'spell', { label: '主动魔法', options: labels(spells) }).on('change', commit)
+  const locks = ids.map((id) => [id, gear.addBinding(checked, id, { label: engravings[id].name }).on('change', commit)] as const)
+
+  const view = folder('画布与镜头')
   view.addBinding(config.arena, 'viewportWidth', { label: '画布基准', options: { '480×270': 480, '640×360': 640 } })
-  numberControls(view, config.arena, [['sizeRatio', '场地倍率', 1.3, 1.5, 0.05]])
-  numberControls(view, config.camera, [['followRate', '跟随响应', 1, 20], ['enemyWeight', '敌人权重', 0, 0.5, 0.01]])
+  numbers(view, config.arena, ['viewportWidth'])
+  numbers(view, config.camera)
+  const movement = folder('移动与输入')
+  numbers(movement, config.player)
+  numbers(movement, config.stamina)
+  numbers(movement, config.input)
+  numbers(folder('闪避'), config.dodge)
+  numbers(folder('血瓶'), config.potion)
 
-  const movement = pane.addFolder({ title: '移动与输入', expanded: false })
-  numberControls(movement, config.player, [['moveSpeed', '移动速度', 24, 320], ['radius', '玩家体积', 4, 16]])
-  numberControls(movement, config.stamina, [['regenPerSecond', '每秒回精', 0, 80], ['regenDelayFrames', '回精延迟·帧', 0, 180]])
-  numberControls(movement, config.input, [['bufferFrames', '输入缓冲·帧', 1, 30]])
+  for (const weapon of ['sword', 'staff'] as const) {
+    const section = folder(weapons[weapon].name)
+    const tuning = config.weapons[weapon]
+    if (weapon === 'staff') numbers(section, tuning)
+    numbers(section.addFolder({ title: '普攻' }), tuning.attack)
+    numbers(section.addFolder({ title: '蓄力' }), tuning.charge)
+    numbers(section.addFolder({ title: weapon === 'sword' ? '弹反' : '屏障' }), tuning.parry)
+  }
 
-  const attack = pane.addFolder({ title: '普通攻击', expanded: false })
-  actionTiming(attack, config.attack)
-  numberControls(attack, config.attack, [
-    ['cancelFrom', '后摇可取消比例', 0, 1, 0.05],
-    ['radius', '范围', 8, 140], ['angleDegrees', '扇角', 10, 360], ['damage', '伤害', 0, 180],
-  ])
-  const charge = pane.addFolder({ title: '蓄力攻击', expanded: false })
-  actionTiming(charge, config.charge)
-  numberControls(charge, config.charge, [
-    ['holdFrames', '长按·帧', 1, 120], ['radius', '范围', 8, 160], ['angleDegrees', '扇角', 10, 360],
-    ['damage', '伤害', 0, 180], ['staminaCost', '耗精', 0, 100], ['postureDamage', '削架势', 0, 100],
-  ])
-  numberControls(pane.addFolder({ title: '闪避', expanded: false }), config.dodge, [
-    ['frames', '位移·帧', 1, 36], ['speed', '位移速度', 30, 450], ['staminaCost', '耗精', 0, 100],
-    ['invulnerableStart', '无敌起始帧（从 0 起）', 0, 35], ['invulnerableFrames', '无敌持续·帧', 0, 36],
-    ['perfectStart', '精准起始帧（从 0 起）', 0, 35], ['perfectFrames', '精准持续·帧', 0, 36], ['mpGain', '精准回魔', 0, 30],
-  ])
-  const parry = pane.addFolder({ title: '弹反', expanded: false })
-  actionTiming(parry, config.parry)
-  numberControls(parry, config.parry, [
-    ['perfectStart', '完美窗起始判定帧', 0, 89], ['perfectFrames', '完美窗持续·帧', 0, 90],
-    ['radius', '范围', 8, 125], ['angleDegrees', '扇角', 10, 360],
-    ['failureCost', '失败耗精', 0, 100], ['staminaGain', '成功回精', 0, 100], ['postureDamage', '削架势', 0, 100],
-    ['mpGain', '成功回魔（至少一次施法）', 0, 60],
-  ])
+  const magic = folder('施法与印记')
+  numbers(magic, config.magic)
+  for (const spell of ['fire', 'frost', 'lightning'] as const) {
+    numbers(magic.addFolder({ title: spells[spell].name, expanded: false }), config.spells[spell])
+  }
+  const etchings = folder('灵魂刻印数值')
+  for (const id of ids) numbers(etchings.addFolder({ title: engravings[id].name, expanded: false }), config.engravings[id])
 
-  const magic = pane.addFolder({ title: '施法与瞬时咏唱', expanded: false })
-  actionTiming(magic, config.magic)
-  numberControls(magic, config.magic, [
-    ['instantFrames', '瞬时咏唱窗·帧', 1, 360], ['mpCost', '耗魔', 0, 60], ['damage', '伤害', 0, 180],
-    ['radius', '范围', 8, 180], ['angleDegrees', '扇角', 10, 360],
-  ])
-  const potion = pane.addFolder({ title: '血瓶', expanded: false })
-  actionTiming(potion, config.potion)
-  numberControls(potion, config.potion, [
-    ['charges', '开场口数（重置生效）', 0, 8], ['healFraction', '生命回复比例', 0, 1, 0.01],
-  ])
+  const boss = folder('十二刻痕的魔女')
+  numbers(boss, config.enemy)
+  for (const [distance, weights] of [['近距选招权重', config.enemy.near], ['远距选招权重', config.enemy.far]] as const) {
+    const section = boss.addFolder({ title: distance, expanded: false })
+    for (const move of bossMoveIds) section.addBinding(weights, move, { label: bossMoves[move].name, min: 0, max: 100, step: 1 })
+  }
+  for (const move of bossMoveIds) numbers(boss.addFolder({ title: bossMoves[move].name, expanded: false }), config.enemy.moves[move])
 
-  const enemy = pane.addFolder({ title: '测试敌', expanded: false })
-  numberControls(enemy, config.enemy, [['radius', '敌人体积', 4, 22], ['idleFrames', '招式间隔·帧', 1, 180], ['previewFrames', '出招显示·帧', 1, 90]])
-  numberControls(enemy, config.enemy, [
-    ['parriedFrames', '被弹硬直·帧', 1, 180], ['vulnerableFrames', '倒地易伤·帧', 1, 360], ['vulnerability', '易伤倍率', 1, 3, 0.05],
-  ])
-  numberControls(enemy.addFolder({ title: '冷蓝斩击' }), config.blue, [
-    ['windupFrames', '前兆·帧', 1, 180], ['radius', '范围', 8, 160], ['angleDegrees', '扇角', 10, 360], ['damage', '伤害', 0, 100],
-  ])
-  numberControls(enemy.addFolder({ title: '绯红震击' }), config.red, [
-    ['windupFrames', '前兆·帧', 1, 180], ['radius', '范围', 8, 160], ['damage', '伤害', 0, 100],
-  ])
-  const feedback = pane.addFolder({ title: '打击反馈', expanded: false })
-  numberControls(feedback, config.feedback, [
-    ['knockbackFrames', '击退持续·帧', 1, 36], ['shakeFrames', '震屏持续·帧', 0, 60],
-    ['flashFrames', '高光持续·帧', 0, 60], ['noticeFrames', '文字提示·帧', 1, 180],
-  ])
+  const feedback = folder('打击反馈')
+  numbers(feedback, config.feedback)
   const impacts = { attack: '普攻命中', charge: '蓄力命中', magic: '魔法命中', parry: '完美弹反', dodge: '精准闪避', received: '玩家受击' } as const
   for (const kind of Object.keys(impacts) as (keyof typeof impacts)[]) {
-    numberControls(feedback.addFolder({ title: impacts[kind], expanded: false }), config.impact[kind], [
-      ['hitstopFrames', '顿帧·帧', 0, 30], ['knockbackDistance', '击退距离', 0, 60], ['shakePixels', '震屏强度', 0, 12],
-    ])
+    numbers(feedback.addFolder({ title: impacts[kind], expanded: false }), config.impact[kind])
   }
+  sync(defaultBuild)
+  return sync
 }
