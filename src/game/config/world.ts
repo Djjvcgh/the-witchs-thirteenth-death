@@ -35,7 +35,8 @@ interface Point {
 }
 
 export type InteractionPoint = Point & (
-  | { kind: 'sanctuary' | 'altar' | 'pickup' | 'memory' | 'ferry_stele' }
+  | { kind: 'sanctuary' | 'altar' | 'pickup' | 'ferry_stele' }
+  | { kind: 'memory'; afterDefeat?: string }
   | { kind: 'shortcut_lever' | 'shortcut_gate'; shortcut: ShortcutId }
   | { kind: 'boss_gate' }
 )
@@ -89,8 +90,10 @@ export const rooms: Record<RoomId, RoomConfig> = {
     ],
     doors: [],
     points: [
-      { id: 'ferry-memory', kind: 'memory', name: '逝者记忆残响', position: { x: 240, y: 116 }, feedback: '逝者记忆残响 · 白盒占位' },
-      { id: 'ferry-stele', kind: 'ferry_stele', name: '渡口石碑', position: { x: 386, y: 136 }, feedback: '渡口石碑 · 此处可供勘察' },
+      { id: 'ferry-memory', kind: 'memory', name: '水边的等候', position: { x: 174, y: 136 }, feedback: '水边的等候' },
+      { id: 'ferry-ferryman', kind: 'memory', name: '摆渡人的灯', position: { x: 241, y: 106 }, feedback: '摆渡人的灯' },
+      { id: 'ferry-bloom', kind: 'memory', name: '留给明日', position: { x: 307, y: 154 }, feedback: '留给明日' },
+      { id: 'ferry-stele', kind: 'ferry_stele', name: '渡口石碑', position: { x: 408, y: 136 }, feedback: '渡口石碑 · 可重返现世' },
     ],
   },
   R1: {
@@ -108,6 +111,7 @@ export const rooms: Record<RoomId, RoomConfig> = {
     points: [
       { id: 'sanctuary', kind: 'sanctuary', name: '安魂圣所', position: { x: 270, y: 174 }, feedback: '已记录安魂圣所' },
       { id: 'sanctuary-grate', kind: 'shortcut_gate', name: '反锁铁栅', position: { x: 27, y: 174 }, feedback: '此门从另一侧紧锁', shortcut: 'chapel-grate' },
+      { id: 'sanctuary-register', kind: 'memory', name: '圣堂名簿', position: { x: 353, y: 164 }, feedback: '圣堂名簿' },
     ],
   },
   R2: {
@@ -127,8 +131,8 @@ export const rooms: Record<RoomId, RoomConfig> = {
       { id: 'gallery-courtyard', side: 'north', center: 240, width: 62, destination: 'R3', arrival: { x: 240, y: 48 } },
     ],
     points: [
-      { id: 'gallery-memory', kind: 'memory', name: '月光残响', position: { x: 267, y: 240 }, feedback: '月光残响 · 白盒占位' },
-      { id: 'gallery-relic', kind: 'pickup', name: '回廊遗物', position: { x: 496, y: 188 }, feedback: '回廊遗物 · 白盒占位' },
+      { id: 'gallery-memory', kind: 'memory', name: '月光残响', position: { x: 267, y: 240 }, feedback: '月光残响' },
+      { id: 'gallery-relic', kind: 'pickup', name: '残影刻印', position: { x: 496, y: 188 }, feedback: '获得刻印「残影」' },
     ],
   },
   R3: {
@@ -150,6 +154,8 @@ export const rooms: Record<RoomId, RoomConfig> = {
     ],
     points: [
       { id: 'courtyard-memory', kind: 'memory', name: '钟楼残响', position: { x: 320, y: 141 }, feedback: '钟楼残响 · 左通浸水礼拜堂，右通裂隙长阶' },
+      { id: 'courtyard-frost', kind: 'pickup', name: '冰霜魔法', position: { x: 527, y: 133 }, feedback: '领悟魔法「冰霜」' },
+      { id: 'courtyard-mana', kind: 'pickup', name: '聚魔刻印', position: { x: 147, y: 161 }, feedback: '获得刻印「聚魔」' },
     ],
   },
   R4: {
@@ -166,14 +172,16 @@ export const rooms: Record<RoomId, RoomConfig> = {
     ],
     points: [
       { id: 'chapel-lever', kind: 'shortcut_lever', name: '铁栅拉闸', position: { x: 522, y: 313 }, feedback: '已开启铁栅捷径 · 可往返安魂圣所', shortcut: 'chapel-grate' },
-      { id: 'chapel-relic', kind: 'pickup', name: '礼拜堂遗物', position: { x: 320, y: 212 }, feedback: '礼拜堂遗物 · 白盒占位' },
+      { id: 'chapel-relic', kind: 'pickup', name: '星辉法杖', position: { x: 320, y: 212 }, feedback: '获得「星辉法杖」' },
+      { id: 'chapel-lightning', kind: 'pickup', name: '雷电魔法', position: { x: 116, y: 146 }, feedback: '领悟魔法「雷电」' },
+      { id: 'chapel-crimson', kind: 'pickup', name: '猩红刻印', position: { x: 228, y: 317 }, feedback: '获得刻印「猩红」' },
     ],
   },
   R5: {
     name: '裂隙长阶', size: { x: 720, y: 420 }, spawn: { x: 48, y: 222 },
     enemies: [
-      { id: 'stairs-knight', kind: 'acolyte_knight', position: { x: 473, y: 198 } },
-      { id: 'stairs-mage', kind: 'candle_mage', position: { x: 594, y: 175 } },
+      { id: 'stairs-knight', kind: 'acolyte_knight', position: { x: 581, y: 220 } },
+      { id: 'stairs-mage', kind: 'candle_mage', position: { x: 617, y: 145 } },
     ],
     walls: [
       { x: 124, y: 50, width: 150, height: 82 },
@@ -187,6 +195,7 @@ export const rooms: Record<RoomId, RoomConfig> = {
     points: [
       { id: 'stairs-altar', kind: 'altar', name: '刻痕祭坛', position: { x: 330, y: 210 }, feedback: '已记录刻痕祭坛' },
       { id: 'stairs-inscription', kind: 'memory', name: '长阶碑文', position: { x: 577, y: 157 }, feedback: '长阶碑文 · 东侧通往十二刻痕圣坛' },
+      { id: 'stairs-sunder', kind: 'pickup', name: '碎甲刻印', position: { x: 231, y: 250 }, feedback: '获得刻印「碎甲」' },
     ],
   },
   R6: {
@@ -206,6 +215,7 @@ export const rooms: Record<RoomId, RoomConfig> = {
     ],
     points: [
       { id: 'boss-gate', kind: 'boss_gate', name: '开启首领门', position: { x: 350, y: 270 }, feedback: '十二刻痕的魔女 · 首领战开始' },
+      { id: 'witch-memory', kind: 'memory', name: '未赴的约', position: { x: 822, y: 270 }, feedback: '未赴的约', afterDefeat: 'witch-of-twelve-scars' },
     ],
   },
 }

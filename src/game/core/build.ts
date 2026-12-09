@@ -18,10 +18,10 @@ export function normalizeBuild(build: Build): Build {
   return { weapon: build.weapon, spell: build.spell, engravings, ...(mutations.length ? { mutations } : {}) }
 }
 
-export function crimsonBerserk(build: Build, hp: number, marks: number, config: GameConfig): boolean {
+export function crimsonBerserk(build: Build, hp: number, marks: number, config: GameConfig, maxHp = deathMarkStats(marks, config).maxHp): boolean {
   const { berserkHpRatio, berserkDeathMarks } = config.engravings.crimson
   return build.weapon === 'sword' && build.engravings.includes('crimson') && !build.mutations?.includes('crimson')
-    && (marks >= berserkDeathMarks || hp < deathMarkStats(marks, config).maxHp * berserkHpRatio)
+    && (marks >= berserkDeathMarks || hp < maxHp * berserkHpRatio)
 }
 
 export function spellCost(weapon: WeaponId, config: GameConfig): number {

@@ -4,13 +4,14 @@ import { bossMoves, phaseTwoAttacks } from '../config/boss'
 import type { BossMove } from '../config/boss'
 import type { GameConfig } from '../config/combat'
 import type { EnemyTuning } from '../config/enemies'
+import type { soulRules } from '../config/exploration'
 import { bossArea, phaseTwoThreshold, recoverBossPosture, stepBoss, threatArea } from './boss'
 import type { BossAction, BossThreat } from './boss'
 import { crimsonBerserk, defaultBuild, normalizeBuild, spellCost } from './build'
 import type { Build } from './build'
 import { contractWeaponHeal, damageBoss, damagePosture, defenseSynergy, effect, impact, notice, payLife, spellHit, startEcho, tickDelayedEffects, weaponHit } from './combat-effects'
 import type { DelayedEffect, SynergyEffect } from './combat-effects'
-import { clampDeathMarks, deathMarkStats } from './death-marks'
+import { clampDeathMarks, combatStats, deathMarkStats } from './death-marks'
 import { STEP_SECONDS } from './fixed-step'
 import { angleTo, circlesOverlap, clamp, direction, distanceSquared, halfAngle, sectorOverlapsCircle } from './geometry'
 import type { Circle, Sector, Vec2 } from './geometry'
@@ -77,6 +78,7 @@ export interface CombatState {
   enemy: CombatTarget & { stage: 1 | 2; rng: number }
   build: Build
   deathMarks: number
+  soulRules?: typeof soulRules
   projectiles: Projectile[]
   delayed: DelayedEffect[]
   threats: BossThreat[]
@@ -333,7 +335,8 @@ function startQueuedAction(state: CombatState, input: CombatInput, config: GameC
       const holdScale = heavy ? config.mutations.sunder.chargeHoldScale : 1
       const chargeCut = player.quickChargeReady ? config.engravings.sunder.nextChargeCut : 0
       const holdFrames = Math.max(1, Math.ceil(config.weapons[weapon].charge.holdFrames * holdScale) - chargeCut)
-      const recoveryCut = crimsonBerserk(state.build, player.hp, state.deathMarks, config) ? config.engravings.crimson.berserkRecoveryCut : 0
+      const recoveryCut = crimsonBerserk(state.build, player.hp, state.deathMarks, config, combatStats(state, config).maxHp)
+        ? config.engravings.crimson.berserkRecoveryCut : 0
       player.action = { kind, weapon, holdFrames, recoveryCut, canCancel: !heavy, ...baseAction(facing),
         release: input.attackHeld && !input.attackReleased ? null : 'attack' }
       break
@@ -383,7 +386,7 @@ export function resolvePlayerAction(state: CombatState, config: GameConfig, mele
   if (action?.phase !== 'active' || action.resolved || action.kind === 'dodge' || action.kind === 'parry') return
 
   if (action.kind === 'potion') {
-    const maxHp = deathMarkStats(state.deathMarks, config).maxHp
+    const { maxHp } = combatStats(state, config)
     player.hp = Math.min(maxHp, player.hp + maxHp * config.potion.healFraction)
     player.potions--
     action.resolved = true
@@ -606,7 +609,7 @@ function endCombat(state: CombatState): void {
 
 function preparePlayer(state: CombatState, input: CombatInput, config: GameConfig): void {
   const { player } = state
-  player.hp = Math.min(player.hp, deathMarkStats(state.deathMarks, config).maxHp)
+  player.hp = Math.min(player.hp, combatStats(state, config).maxHp)
   player.stamina = Math.min(player.stamina, config.player.maxStamina)
   player.mp = Math.min(player.mp, config.player.maxMp)
   if (input.aim) player.facing = angleTo(player.position, input.aim, player.facing)

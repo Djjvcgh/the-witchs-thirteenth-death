@@ -5,6 +5,7 @@ import type { EngravingId } from '../game/config/arsenal'
 import { bossMoveIds, bossMoves } from '../game/config/boss'
 import type { BossMode } from '../game/config/boss'
 import type { GameConfig } from '../game/config/combat'
+import type { soulRules } from '../game/config/exploration'
 import { MAX_DEATH_MARKS } from '../game/config/run'
 import { roomIds, rooms, worldRules } from '../game/config/world'
 import type { RoomId } from '../game/config/world'
@@ -204,14 +205,19 @@ export function createDebugPane(container: HTMLElement, config: GameConfig, prac
   }
 }
 
-export function createWorldDebugPane(container: HTMLElement, tuning: typeof worldRules, config: GameConfig, combat: RoomCombat, controls: {
+export function createWorldDebugPane(container: HTMLElement, tuning: typeof worldRules, config: GameConfig, combat: RoomCombat, soul: typeof soulRules, controls: {
   teleport: (room: RoomId) => void
   setGrate: (open: boolean) => void
   clearSave: () => void
   clearEnemies: () => void
   respawnEnemies: () => void
   weapon: keyof typeof weapons
+  marks: number
   changeWeapon: (weapon: keyof typeof weapons) => void
+  setMarks: (marks: number) => void
+  adjustPurification: (amount: number) => void
+  unlockAll: () => void
+  triggerFerry: () => void
 }) {
   const pane = new Pane({ title: 'M7 世界调试', container })
   const world = pane.addFolder({ title: '箱庭调试', expanded: false })
@@ -244,5 +250,28 @@ export function createWorldDebugPane(container: HTMLElement, tuning: typeof worl
     for (const move of tuning.attacks) numbers(enemy.addFolder({ title: move.name, expanded: false }), move)
   }
   numbers(battle.addFolder({ title: '十二刻痕的魔女', expanded: false }), config.enemy)
-  return () => weapon.refresh()
+  const progression = pane.addFolder({ title: '探索进度与彼岸', expanded: false })
+  const marks = progression.addBinding(controls, 'marks', { label: '探索死痕', min: 0, max: MAX_DEATH_MARKS, step: 1 })
+  let syncing = false
+  marks.on('change', ({ value }) => { if (!syncing) controls.setMarks(value) })
+  progression.addButton({ title: '安魂余烬 +1' }).on('click', () => controls.adjustPurification(1))
+  progression.addButton({ title: '安魂余烬 −1' }).on('click', () => controls.adjustPurification(-1))
+  progression.addButton({ title: '解锁全装备与 3 槽位' }).on('click', controls.unlockAll)
+  progression.addButton({ title: '触发第 13 死进入 R0' }).on('click', controls.triggerFerry)
+  progression.addBinding(soul, 'hpLossPercent', { label: '每道裂隙侵蚀 %', min: 0, max: 8, step: 0.1 })
+  progression.addBinding(soul, 'minHpPercent', { label: '最低生命上限 %', min: 1, max: 100, step: 1 })
+  progression.addBinding(soul, 'cracksPerMutation', { label: '每枚异化占用裂隙', min: 1, max: 4, step: 1 })
+  progression.addBinding(soul, 'ferryFadeFrames', { label: '彼岸淡变·帧', min: 1, max: 90, step: 1 })
+  return (currentWeapon: keyof typeof weapons, currentMarks: number) => {
+    if (controls.weapon !== currentWeapon) {
+      controls.weapon = currentWeapon
+      weapon.refresh()
+    }
+    if (controls.marks !== currentMarks) {
+      syncing = true
+      controls.marks = currentMarks
+      marks.refresh()
+      syncing = false
+    }
+  }
 }

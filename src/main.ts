@@ -51,8 +51,9 @@ const exploration = createExploration({
   restart: element<HTMLButtonElement>('restart-exploration'), savedRoom: element('saved-room'),
   banner: element('room-banner'), prompt: element('world-prompt'), promptLabel: element('world-prompt-label'),
   notice: element('world-notice'), view: element('view-size'), resources: element('world-resources'),
-  debug: element('world-debug'),
-}, createConfig(), renderer, sound)
+  debug: element('world-debug'), canvas,
+  dialog: element<HTMLDialogElement>('world-dialog'), journal: element<HTMLButtonElement>('world-journal'),
+}, createConfig(), renderer, sound, input.clear)
 let run = new Run(config)
 let mode: 'title' | 'exploration' | 'practice' = 'title'
 let previousFrame: number | undefined
@@ -112,7 +113,7 @@ const selectBuild = bindBuildScreen(element<HTMLFormElement>('build-form'), conf
 })
 
 const practiceElements = document.querySelectorAll<HTMLElement>('#reset, .build-hud, .hud:not(#world-resources), #status, #combat-debug')
-const explorationElements = ['world-resources', 'world-notice', 'world-debug', 'world-control'].map((id) => element(id))
+const explorationElements = ['world-resources', 'world-notice', 'world-debug', 'world-control', 'world-journal'].map((id) => element(id))
 
 function showMode(next: 'exploration' | 'practice') {
   mode = next
@@ -141,6 +142,7 @@ function showTitle(focus = true) {
   controls.hidden = true
   actions.hidden = true
   returnTitle.hidden = true
+  element('world-journal').hidden = true
   title.hidden = false
   const target = exploration.showTitle()
   if (focus) target.focus({ preventScroll: true })
@@ -240,6 +242,7 @@ toggle.addEventListener('click', () => {
   toggleDebug()
 })
 window.addEventListener('keydown', (event) => {
+  if (mode === 'exploration' && exploration.handleKey(event)) return
   if (event.code !== 'F1' || (mode !== 'exploration' && (mode !== 'practice' || run.screen.kind !== 'battle'))) return
   event.preventDefault()
   if (!event.repeat) toggleDebug()

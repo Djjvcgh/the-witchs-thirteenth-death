@@ -69,6 +69,8 @@ describe('M6 箱庭房间', () => {
     walkUntil(world, EAST, () => world.nearest?.kind === 'altar')
     world.step({ move: STILL, interact: true })
     expect(world.saveData().lastRestId).toBe('stairs-altar')
+    expect(world.panel?.kind).toBe('rest')
+    world.closePanel()
     world.clearRoomEnemies()
     walkUntil(world, NORTH, () => world.position.y <= 118)
     cross(world, EAST, 'R6')

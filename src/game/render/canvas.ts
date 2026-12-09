@@ -3,7 +3,7 @@ import { TICK_HZ } from '../config/combat'
 import type { GameConfig } from '../config/combat'
 import { arenaSize, playerSector, viewportSize } from '../core/combat'
 import type { CombatEvent, CombatState } from '../core/combat'
-import { deathMarkStats } from '../core/death-marks'
+import { combatStats } from '../core/death-marks'
 import { clamp, direction } from '../core/geometry'
 import type { Vec2 } from '../core/geometry'
 import { chargeReady } from '../core/player-action'
@@ -204,7 +204,8 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
 
   function drawFade(world: WorldState) {
     if (world.fade <= 0) return
-    ctx.fillStyle = `rgba(8, 6, 13, ${world.fade})`
+    const tone = world.roomId === 'R0' ? '15, 28, 51' : '8, 6, 13'
+    ctx.fillStyle = `rgba(${tone}, ${world.fade})`
     ctx.fillRect(0, 0, WORLD_VIEW.x, WORLD_VIEW.y)
   }
 
@@ -402,7 +403,7 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
       ctx.restore()
 
       // 9. Atmospheric screen-space cathedral vignette (gentle, never obscures center action)
-      const { maxHp } = deathMarkStats(state.deathMarks, config)
+      const { maxHp } = combatStats(state, config)
       const lowHp = player.hp > 0 && player.hp / Math.max(1, maxHp) <= 0.34
       arena.drawVignette(ctx, view, enemy.stage, lowHp)
 

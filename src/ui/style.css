@@ -445,6 +445,27 @@ canvas:focus-visible {
   gap: 4px 12px;
   min-height: 25px;
 }
+.world-growth {
+  gap: 7px 16px;
+  color: #dbc5d9;
+  font-size: 12px;
+}
+#world-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.world-slot {
+  padding: 2px 7px;
+  border: 1px solid #54416a;
+  background: #241b33;
+}
+.world-slot.mutated {
+  border-color: #9e5278;
+  color: #ffb0d2;
+  background: #35182d;
+}
+#world-purification { color: #e7c68c; }
 
 .build-hud {
   display: flex;
@@ -684,6 +705,77 @@ canvas {
 }
 #world-notice { color: #e6cfa6; }
 
+.world-dialog {
+  width: min(780px, calc(100% - 32px));
+  max-height: min(86dvh, 820px);
+  padding: clamp(18px, 3vw, 28px);
+  border: 1px solid #69517f;
+  border-top: 2px solid #ba9c71;
+  background: linear-gradient(155deg, #241a32, #151021 68%);
+  color: #f0e8f5;
+  box-shadow: 0 18px 64px #08060ee0;
+}
+.world-dialog::backdrop { background: #080611b8; }
+.world-dialog[data-panel="memory"],
+.world-dialog[data-panel="ferry"] { width: min(580px, calc(100% - 32px)); }
+.world-dialog[data-panel="ferry"] { border-top-color: #9bc6dc; }
+.world-dialog-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #534262;
+  background: #21182e;
+}
+.world-dialog h2,
+.world-dialog h3,
+.world-dialog p { margin: 0; }
+.world-dialog h2 { font: 600 clamp(22px, 3vw, 32px) "Songti SC", "SimSun", serif; }
+.world-dialog h3 { font-size: 15px; }
+.world-dialog-content { display: grid; gap: 14px; padding-top: 16px; }
+.world-panel-status { color: #e9c792; font-size: 13px; }
+.world-memory-text { font-size: 17px; line-height: 1.8; }
+#world-dialog-close,
+.world-dialog select {
+  min-height: 32px;
+  padding: 5px 9px;
+  border: 1px solid #665276;
+  border-radius: 3px;
+  background: #1c1528;
+  color: inherit;
+  font: inherit;
+}
+#world-dialog-close { cursor: pointer; }
+.world-dialog button:focus-visible,
+.world-dialog select:focus-visible,
+.world-dialog summary:focus-visible { outline: 2px solid #dec1f1; outline-offset: 2px; }
+.world-dialog button:disabled { opacity: 0.48; cursor: default; }
+.world-pickers,
+.world-engraving-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.world-pick,
+.world-engraving,
+.world-purify,
+.world-journal-status,
+.world-memories { display: grid; gap: 7px; }
+.world-pick,
+.world-engraving,
+.world-journal-status { padding: 12px; border: 1px solid #493b5a; background: #181323; }
+.world-engraving[data-mutated="true"] { border-color: #9e5278; }
+.world-pick small,
+.world-engraving small { color: #c4b4d4; }
+.world-engraving p,
+.world-purify p,
+.world-journal-status p { font-size: 13px; line-height: 1.55; }
+.world-dialog .actions { flex-wrap: wrap; }
+.world-purify { padding: 12px; border: 1px solid #614d60; background: #211727; }
+.world-memories details { padding: 8px 10px; border: 1px solid #493b5a; }
+.world-memories summary { cursor: pointer; color: #e4d2ec; }
+.world-memories details p { padding: 10px 0 2px; line-height: 1.75; }
+
 /* ---- Readout Footer ---- */
 .readout {
   min-height: 36px;
@@ -879,4 +971,5 @@ kbd {
 }
 @media (max-width: 540px) {
   .title-modes { grid-template-columns: 1fr; }
+  .world-pickers, .world-engraving-list { grid-template-columns: 1fr; }
 }

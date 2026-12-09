@@ -4,7 +4,7 @@ import type { GameConfig } from '../config/combat'
 import { phaseTwoThreshold } from './boss'
 import { crimsonBerserk } from './build'
 import type { CombatEvent, CombatState, CombatTarget } from './combat'
-import { deathMarkStats } from './death-marks'
+import { combatStats } from './death-marks'
 import { angleTo, circlesOverlap, direction } from './geometry'
 import type { Vec2 } from './geometry'
 import type { PlayerAction } from './player-action'
@@ -44,7 +44,7 @@ export function damageBoss(state: CombatState, amount: number, config: GameConfi
 export function damageEnemy(state: CombatState, amount: number, config: GameConfig, enemy: CombatTarget): void {
   if (enemy.hp === 0 || enemy.action.phase === 'transition') return
   const action = enemy.action
-  let damage = amount * deathMarkStats(state.deathMarks, config).damageScale
+  let damage = amount * combatStats(state, config).damageScale
   if (action.phase === 'vulnerable') {
     const { maxHp, engravingBurstSoftRatio, engravingBurstLimitRatio } = config.enemy
     const vulnerability = enemy.tuning?.vulnerability ?? config.enemy.vulnerability
@@ -86,7 +86,7 @@ function applyMark(enemy: CombatTarget, config: GameConfig, spell: SpellId): voi
 }
 
 function healPlayer(state: CombatState, config: GameConfig, amount: number): void {
-  const maxHp = deathMarkStats(state.deathMarks, config).maxHp
+  const { maxHp } = combatStats(state, config)
   state.player.hp = Math.min(maxHp, state.player.hp + amount)
 }
 
@@ -161,7 +161,7 @@ export function weaponHit(
   if (build.mutations?.includes('crimson')) contractWeaponHeal(state, config)
   else if (weapon === 'sword' && !charge && equipped.includes('crimson')) {
     const tuning = config.engravings.crimson
-    const bonus = crimsonBerserk(build, player.hp, state.deathMarks, config) ? tuning.berserkHeal : 0
+    const bonus = crimsonBerserk(build, player.hp, state.deathMarks, config, combatStats(state, config).maxHp) ? tuning.berserkHeal : 0
     healPlayer(state, config, tuning.heal + bonus)
   }
 
