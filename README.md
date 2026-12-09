@@ -2,6 +2,9 @@
 
 一款运行在浏览器中的 **2D 斜俯视角暗黑哥特像素风类魂动作单机原型**（PC 键鼠），融合高精度攻防拆招、自由流派构筑与十二次死亡蜕变轮回。
 
+- **在线试玩（Cloudflare Pages）**：https://the-witchs-thirteenth-death.pages.dev/
+- **源码仓库**：https://github.com/Djjvcgh/the-witchs-thirteenth-death
+
 > 构筑决定你如何战斗，操作决定构筑的发挥上限。  
 > 武器为魔法创造机会，魔法改变武器的战斗方式。  
 > 每一次死亡，都让你获得力量，同时失去一些东西。
