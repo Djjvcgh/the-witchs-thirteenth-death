@@ -23,6 +23,9 @@ import {
   drawProjectileVfx,
 } from './vfx'
 import type { FlashEvent } from './vfx'
+import { WORLD_VIEW } from '../config/world'
+import type { WorldState } from '../core/world-state'
+import { drawWorldDebug, drawWorldLayout } from './world'
 
 function drawBossElementalAura(
   ctx: CanvasRenderingContext2D,
@@ -99,6 +102,59 @@ function drawBossPhaseTwoHalo(
   }
 }
 
+function drawPlayerActor(
+  ctx: CanvasRenderingContext2D, state: CombatState, config: GameConfig,
+  clock: number, moved: number, walkAccum: number, hitFlash = false,
+): void {
+  const { player } = state
+  const bank = getSpriteBank()
+  const downed = player.hp === 0
+  const facing = player.action?.facing ?? player.facing
+  const flipX = Math.cos(facing) < 0
+  const charging = chargeReady(player.action, config) || player.action?.kind === 'charge'
+  const act = player.action
+
+  // Ground shadow
+  drawPixelEllipseShadow(ctx, player.position.x, player.position.y + 2, downed ? 10 : 8, 3, '#080510', 0.68)
+
+  // Subtle directional aim pip on ground so exact mouse heading is always crystal clear
+  if (!downed) {
+    const aim = direction(facing)
+    const ax = player.position.x + aim.x * (config.player.radius + 7)
+    const ay = player.position.y + aim.y * (config.player.radius + 7)
+    ctx.fillStyle = state.build.weapon === 'staff' ? PALETTE.staffMain : PALETTE.swordMain
+    ctx.fillRect(Math.round(ax) - 1, Math.round(ay), 3, 1)
+    ctx.fillRect(Math.round(ax), Math.round(ay) - 1, 1, 3)
+  }
+
+  // Select player pose frame
+  const sprite = downed ? bank.player.downed
+    : act?.kind === 'dodge' ? bank.player.dodge
+      : act?.kind === 'parry' ? bank.player.parry
+        : act?.kind === 'potion' ? bank.player.potion
+          : act?.kind === 'attack' || act?.kind === 'charge' || act?.kind === 'magic' ? bank.player.attack
+            : moved > 0.25 ? (Math.floor(walkAccum) % 2 === 0 ? bank.player.walk0 : bank.player.walk1)
+              : Math.floor(clock * 2.5) % 2 === 0 ? bank.player.idle0 : bank.player.idle1
+
+  const weaponMode = charging ? 'chargeReady'
+    : act?.kind === 'parry' ? 'parry'
+      : act?.kind === 'magic' ? 'magic'
+        : (act?.kind === 'attack' || act?.kind === 'charge') ? (act.phase === 'active' ? 'active' : 'windup')
+          : 'idle'
+  const spellColor = PALETTE.elements[state.build.spell].main
+  const weaponBehind = Math.sin(facing) < 0
+
+  if (!downed && act?.kind !== 'potion' && act?.kind !== 'dodge' && weaponBehind) {
+    drawPlayerWeapon(ctx, player.position.x, player.position.y, facing, state.build.weapon, weaponMode, clock, spellColor)
+  }
+
+  stampSprite(ctx, sprite, player.position.x, player.position.y, flipX, hitFlash)
+
+  if (!downed && act?.kind !== 'potion' && act?.kind !== 'dodge' && !weaponBehind) {
+    drawPlayerWeapon(ctx, player.position.x, player.position.y, facing, state.build.weapon, weaponMode, clock, spellColor)
+  }
+}
+
 export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLElement) {
   const context = canvas.getContext('2d', { alpha: false })
   if (!context) throw new Error('浏览器无法初始化 Canvas 2D')
@@ -118,11 +174,13 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
   let dodgeGhostTick = 0
   let prevEnemyPhase = 'idle'
   let prevEnemyStage: 1 | 2 = 1
+  let lastWorldPosition: Vec2 | undefined
 
   function resize() {
     scale = Math.max(1, Math.floor(Math.min(stage.clientWidth / canvas.width, stage.clientHeight / canvas.height)))
     canvas.style.width = `${canvas.width * scale}px`
     canvas.style.height = `${canvas.height * scale}px`
+    stage.style.setProperty('--canvas-height', canvas.style.height)
     canvas.style.left = `${Math.floor((stage.clientWidth - canvas.width * scale) / 2)}px`
     canvas.style.top = `${Math.floor((stage.clientHeight - canvas.height * scale) / 2)}px`
     ctx.imageSmoothingEnabled = false
@@ -305,60 +363,14 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
         drawBossElementalAura(ctx, enemy, config, clock)
       }
 
-      const drawPlayerActor = () => {
-        const downed = player.hp === 0
-        const hitFlash = flashes.some((e) => e.target === 'player' && e.remaining > e.lifetime * 0.55)
-        const facing = player.action?.facing ?? player.facing
-        const flipX = Math.cos(facing) < 0
-        const charging = chargeReady(player.action, config) || player.action?.kind === 'charge'
-        const act = player.action
-
-        // Ground shadow
-        drawPixelEllipseShadow(ctx, player.position.x, player.position.y + 2, downed ? 10 : 8, 3, '#080510', 0.68)
-
-        // Subtle directional aim pip on ground so exact mouse heading is always crystal clear
-        if (!downed) {
-          const aim = direction(facing)
-          const ax = player.position.x + aim.x * (config.player.radius + 7)
-          const ay = player.position.y + aim.y * (config.player.radius + 7)
-          ctx.fillStyle = state.build.weapon === 'staff' ? PALETTE.staffMain : PALETTE.swordMain
-          ctx.fillRect(Math.round(ax) - 1, Math.round(ay), 3, 1)
-          ctx.fillRect(Math.round(ax), Math.round(ay) - 1, 1, 3)
-        }
-
-        // Select player pose frame
-        const sprite = downed ? bank.player.downed
-          : act?.kind === 'dodge' ? bank.player.dodge
-            : act?.kind === 'parry' ? bank.player.parry
-              : act?.kind === 'potion' ? bank.player.potion
-                : act?.kind === 'attack' || act?.kind === 'charge' || act?.kind === 'magic' ? bank.player.attack
-                  : moved > 0.25 ? (Math.floor(walkAccum) % 2 === 0 ? bank.player.walk0 : bank.player.walk1)
-                    : Math.floor(clock * 2.5) % 2 === 0 ? bank.player.idle0 : bank.player.idle1
-
-        const weaponMode = charging ? 'chargeReady'
-          : act?.kind === 'parry' ? 'parry'
-            : act?.kind === 'magic' ? 'magic'
-              : (act?.kind === 'attack' || act?.kind === 'charge') ? (act.phase === 'active' ? 'active' : 'windup')
-                : 'idle'
-        const spellColor = PALETTE.elements[state.build.spell].main
-        const weaponBehind = Math.sin(facing) < 0
-
-        if (!downed && act?.kind !== 'potion' && act?.kind !== 'dodge' && weaponBehind) {
-          drawPlayerWeapon(ctx, player.position.x, player.position.y, facing, state.build.weapon, weaponMode, clock, spellColor)
-        }
-
-        stampSprite(ctx, sprite, player.position.x, player.position.y, flipX, hitFlash)
-
-        if (!downed && act?.kind !== 'potion' && act?.kind !== 'dodge' && !weaponBehind) {
-          drawPlayerWeapon(ctx, player.position.x, player.position.y, facing, state.build.weapon, weaponMode, clock, spellColor)
-        }
-      }
+      const drawPlayer = () => drawPlayerActor(ctx, state, config, clock, moved, walkAccum,
+        flashes.some((e) => e.target === 'player' && e.remaining > e.lifetime * 0.55))
 
       if (enemy.position.y < player.position.y) {
         drawBossActor()
-        drawPlayerActor()
+        drawPlayer()
       } else {
-        drawPlayerActor()
+        drawPlayer()
         drawBossActor()
       }
 
@@ -389,6 +401,36 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
           drawDebugArea(ctx, playerSector(player, config.weapons.sword.attack), '#e5d6fc', 0, true)
         }
         ctx.restore()
+      }
+    },
+
+    drawWorld(world: WorldState, config: GameConfig, elapsed: number, shapes: boolean, snap = false): void {
+      clock += Math.min(Math.max(elapsed, 0), 0.1)
+      if (canvas.width !== WORLD_VIEW.x || canvas.height !== WORLD_VIEW.y) {
+        canvas.width = WORLD_VIEW.x
+        canvas.height = WORLD_VIEW.y
+        resize()
+      } else if (snap) resize()
+      const moved = snap || !lastWorldPosition ? 0 : Math.hypot(
+        world.position.x - lastWorldPosition.x, world.position.y - lastWorldPosition.y,
+      )
+      lastWorldPosition = world.position
+      if (moved > 0.15) walkAccum += moved * 0.25
+
+      origin.x = Math.round(world.camera.x)
+      origin.y = Math.round(world.camera.y)
+      ctx.save()
+      ctx.translate(-origin.x, -origin.y)
+      drawWorldLayout(ctx, world)
+      drawPlayerActionVfx(ctx, world.combat, config, clock)
+      drawPlayerActor(ctx, world.combat, config, clock, moved, walkAccum)
+      for (const shot of world.combat.projectiles) drawProjectileVfx(ctx, shot, clock, shapes)
+      if (shapes) drawWorldDebug(ctx, world, config.player.radius)
+      ctx.restore()
+
+      if (world.fade > 0) {
+        ctx.fillStyle = `rgba(8, 6, 13, ${world.fade})`
+        ctx.fillRect(0, 0, WORLD_VIEW.x, WORLD_VIEW.y)
       }
     },
 

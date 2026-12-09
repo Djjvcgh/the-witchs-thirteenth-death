@@ -10,6 +10,7 @@ import { createDebugPane } from './ui/debug-pane'
 import { createHud } from './ui/hud'
 import { bindInput } from './ui/input'
 import { bindBuildScreen, buildSummary } from './ui/build-screen'
+import { createExploration, mountExplorationUi } from './ui/exploration'
 
 function element<T extends HTMLElement>(id: string): T {
   const result = document.getElementById(id)
@@ -17,12 +18,16 @@ function element<T extends HTMLElement>(id: string): T {
   return result as T
 }
 
+mountExplorationUi()
+
 const canvas = element<HTMLCanvasElement>('arena')
 const stage = element('stage')
 const pane = element('debug-pane')
 const toggle = element<HTMLButtonElement>('debug-toggle')
 const audioToggle = element<HTMLButtonElement>('audio-toggle')
 const opening = element('build-screen')
+const title = element('title-screen')
+const returnTitle = element('return-title')
 const battlefield = element('battlefield')
 const actions = element('battle-actions')
 const controls = element('controls')
@@ -41,11 +46,23 @@ const updateHud = createHud({
   deathMarks: element('death-marks'), damageBonus: element('damage-bonus'), bossStage: element('boss-stage'),
   threats: element('boss-threats'), potionVials: element('potion-vials'),
 })
-const run = new Run(config)
+const exploration = createExploration({
+  start: element<HTMLButtonElement>('start-exploration'), resume: element<HTMLButtonElement>('continue-exploration'),
+  restart: element<HTMLButtonElement>('restart-exploration'), savedRoom: element('saved-room'),
+  banner: element('room-banner'), prompt: element('world-prompt'), promptLabel: element('world-prompt-label'),
+  notice: element('world-notice'), view: element('view-size'), resources: element('world-resources'),
+  debug: element('world-debug'),
+}, createConfig(), renderer)
+let run = new Run(config)
+let mode: 'title' | 'exploration' | 'practice' = 'title'
 let previousFrame: number | undefined
 const effects: CombatEvent[] = []
 const simulation = createFixedStep(() => {
-  if (run.screen.kind !== 'battle') return
+  if (mode === 'exploration') {
+    exploration.step(input.sample())
+    return
+  }
+  if (mode !== 'practice' || run.screen.kind !== 'battle') return
   run.step(input.sample())
   effects.push(...run.combat.events)
 })
@@ -81,7 +98,7 @@ function draw(elapsedSeconds: number, snapCamera = false) {
   updateHud(run.combat, config, renderer.viewLabel())
 }
 
-const syncDebug = createDebugPane(pane, config, {
+const syncDebug = createDebugPane(element('combat-debug'), config, {
   changeBuild: (build) => setBuild(run.combat, build),
   setMarks: (marks) => run.practiceMarks(marks),
   jumpToPhaseTwo: () => jumpToBossPhaseTwo(run.combat, config),
@@ -93,7 +110,69 @@ const selectBuild = bindBuildScreen(element<HTMLFormElement>('build-form'), conf
   else if (!run.evolve(loadout, engraving, replace)) return
   showBattle()
 })
-selectBuild(run.combat.build, 0)
+
+const practiceElements = document.querySelectorAll<HTMLElement>('#reset, .build-hud, .hud, #status, #combat-debug, #controls .legend')
+const explorationElements = ['world-resources', 'world-notice', 'world-debug', 'world-control'].map((id) => element(id))
+
+function showMode(next: 'exploration' | 'practice') {
+  mode = next
+  const exploring = mode === 'exploration'
+  title.hidden = true
+  returnTitle.hidden = false
+  canvas.setAttribute('aria-label', exploring ? '箱庭探索' : '战斗竞技场')
+  battlefield.setAttribute('aria-label', exploring ? '箱庭探索' : '战斗试炼')
+  pane.setAttribute('aria-label', exploring ? '箱庭调试面板' : 'M5 调试面板')
+  practiceElements.forEach((item) => { item.hidden = exploring })
+  for (const item of explorationElements) item.hidden = !exploring
+  if (exploring) {
+    element('boss-threats').hidden = true
+    element('instant-cast').hidden = true
+    element('state-overlay').hidden = true
+  }
+}
+
+function showTitle(focus = true) {
+  if (mode === 'exploration') exploration.leave()
+  mode = 'title'
+  closeDebug()
+  resetClock()
+  battlefield.hidden = true
+  opening.hidden = true
+  controls.hidden = true
+  actions.hidden = true
+  returnTitle.hidden = true
+  title.hidden = false
+  const target = exploration.showTitle()
+  if (focus) target.focus({ preventScroll: true })
+}
+
+function startExploration(resume: boolean) {
+  sound.playUiClick()
+  showMode('exploration')
+  exploration.start(resume)
+  opening.hidden = true
+  result.hidden = true
+  battlefield.hidden = false
+  actions.hidden = false
+  controls.hidden = false
+  resetClock()
+  exploration.draw(0, true)
+  canvas.focus({ preventScroll: true })
+}
+
+element('start-exploration').addEventListener('click', () => startExploration(false))
+element('continue-exploration').addEventListener('click', () => startExploration(true))
+element('restart-exploration').addEventListener('click', () => startExploration(false))
+element('start-practice').addEventListener('click', () => {
+  sound.playUiClick()
+  run = new Run(config)
+  showMode('practice')
+  openBuildScreen()
+})
+returnTitle.addEventListener('click', () => {
+  sound.playUiClick()
+  showTitle()
+})
 
 function showBattle() {
   opening.hidden = true
@@ -161,7 +240,7 @@ toggle.addEventListener('click', () => {
   toggleDebug()
 })
 window.addEventListener('keydown', (event) => {
-  if (run.screen.kind !== 'battle' || event.code !== 'F1') return
+  if (event.code !== 'F1' || (mode !== 'exploration' && (mode !== 'practice' || run.screen.kind !== 'battle'))) return
   event.preventDefault()
   if (!event.repeat) toggleDebug()
 })
@@ -177,17 +256,25 @@ newRun.addEventListener('click', () => {
   run.reset()
   openBuildScreen()
 })
-document.addEventListener('visibilitychange', resetClock)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) exploration.persist()
+  resetClock()
+})
+window.addEventListener('pagehide', exploration.persist)
 
 function frame(now: number) {
-  if (run.screen.kind === 'battle') {
+  if (mode === 'exploration' || (mode === 'practice' && run.screen.kind === 'battle')) {
     const elapsed = previousFrame === undefined ? 0 : (now - previousFrame) / 1000
     previousFrame = now
     simulation.advance(elapsed)
-    draw(elapsed)
-    showOutcome()
+    if (mode === 'exploration') exploration.draw(elapsed)
+    else {
+      draw(elapsed)
+      showOutcome()
+    }
   }
   requestAnimationFrame(frame)
 }
 
+showTitle(false)
 requestAnimationFrame(frame)

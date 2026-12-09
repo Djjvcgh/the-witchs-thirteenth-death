@@ -368,7 +368,7 @@ function startQueuedAction(state: CombatState, input: CombatInput, config: GameC
   }
 }
 
-function resolvePlayerAction(state: CombatState, config: GameConfig): void {
+function resolvePlayerAction(state: CombatState, config: GameConfig, target = true): void {
   const { player, enemy } = state
   const action = player.action
   if (action?.phase !== 'active' || action.resolved || action.kind === 'dodge' || action.kind === 'parry') return
@@ -398,7 +398,7 @@ function resolvePlayerAction(state: CombatState, config: GameConfig): void {
   if (action.kind === 'attack' && action.weapon === 'sword') {
     const tuning = config.weapons.sword.attack
     const area = playerSector(player, tuning, action.facing)
-    if (sectorOverlapsCircle(area, { center: enemy.position, radius: config.enemy.radius })) {
+    if (target && sectorOverlapsCircle(area, { center: enemy.position, radius: config.enemy.radius })) {
       action.resolved = true
       weaponHit(state, config, 'sword', tuning.damage, { kind: 'attack' })
     }
@@ -583,6 +583,48 @@ function endCombat(state: CombatState): void {
   state.threats.length = 0
 }
 
+function preparePlayer(state: CombatState, input: CombatInput, config: GameConfig): void {
+  const { player } = state
+  player.hp = Math.min(player.hp, deathMarkStats(state.deathMarks, config).maxHp)
+  player.stamina = Math.min(player.stamina, config.player.maxStamina)
+  player.mp = Math.min(player.mp, config.player.maxMp)
+  if (input.aim) player.facing = angleTo(player.position, input.aim, player.facing)
+  if (state.notice && --state.notice.frames <= 0) state.notice = null
+  if (player.regenDelay > 0) player.regenDelay--
+  else player.stamina = Math.min(config.player.maxStamina, player.stamina + config.stamina.regenPerSecond * STEP_SECONDS)
+  if (player.dodgeLockFrames > 0) player.dodgeLockFrames--
+  if (player.manaMarkCooldown > 0) player.manaMarkCooldown--
+
+  advanceAction(state, config)
+  startQueuedAction(state, input, config)
+}
+
+function finishPlayerFrame(player: Player): void {
+  if (player.action) player.action.frame++
+  if (player.parryProtectionFrames > 0) player.parryProtectionFrames--
+}
+
+export function stepFreePlayer(
+  state: CombatState, input: CombatInput, config: GameConfig,
+  move: (position: Vec2, motion: Vec2) => Vec2,
+  blocksProjectile: (start: Vec2, end: Vec2, radius: number) => boolean,
+): void {
+  const { player } = state
+  captureInput(player, input, config)
+  preparePlayer(state, input, config)
+  player.position = move(player.position, playerMotion(player, input.move, config))
+  if (player.instantFrames > 0) player.instantFrames--
+  resolvePlayerAction(state, config, false)
+  state.projectiles = state.projectiles.filter((shot) => {
+    const { end, remaining } = advanceProjectile(shot)
+    if (remaining === 0 || blocksProjectile(shot.position, end, shot.radius)) return false
+    shot.position = end
+    shot.remaining = remaining
+    return true
+  })
+  finishPlayerFrame(player)
+}
+
 export function stepCombat(state: CombatState, input: CombatInput, config: GameConfig): void {
   const { player, enemy } = state
   state.events.length = 0
@@ -596,22 +638,11 @@ export function stepCombat(state: CombatState, input: CombatInput, config: GameC
   }
 
   const bounds = arenaSize(config)
-  player.hp = Math.min(player.hp, deathMarkStats(state.deathMarks, config).maxHp)
-  player.stamina = Math.min(player.stamina, config.player.maxStamina)
-  player.mp = Math.min(player.mp, config.player.maxMp)
   enemy.hp = Math.min(enemy.hp, config.enemy.maxHp)
   enemy.posture = Math.min(enemy.posture, config.enemy.maxPosture)
   player.position = contain(player.position, bounds, config.player.radius)
   enemy.position = contain(enemy.position, bounds, config.enemy.radius)
-  if (input.aim) player.facing = angleTo(player.position, input.aim, player.facing)
-  if (state.notice && --state.notice.frames <= 0) state.notice = null
-  if (player.regenDelay > 0) player.regenDelay--
-  else player.stamina = Math.min(config.player.maxStamina, player.stamina + config.stamina.regenPerSecond * STEP_SECONDS)
-  if (player.dodgeLockFrames > 0) player.dodgeLockFrames--
-  if (player.manaMarkCooldown > 0) player.manaMarkCooldown--
-
-  advanceAction(state, config)
-  startQueuedAction(state, input, config)
+  preparePlayer(state, input, config)
   const beforeMove = player.position
   moveBody(player, playerMotion(player, input.move, config), bounds, config.player.radius, { center: enemy.position, radius: config.enemy.radius })
   moveBody(enemy, { x: 0, y: 0 }, bounds, config.enemy.radius, { center: player.position, radius: config.player.radius })
@@ -639,6 +670,5 @@ export function stepCombat(state: CombatState, input: CombatInput, config: GameC
   tickProjectiles(state, config, bounds)
   if (player.hp === 0 || enemy.hp === 0) return endCombat(state)
   enterBossPhaseTwo(state, config)
-  if (player.action) player.action.frame++
-  if (player.parryProtectionFrames > 0) player.parryProtectionFrames--
+  finishPlayerFrame(player)
 }

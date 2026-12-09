@@ -6,6 +6,8 @@ import { bossMoveIds, bossMoves } from '../game/config/boss'
 import type { BossMode } from '../game/config/boss'
 import type { GameConfig } from '../game/config/combat'
 import { MAX_DEATH_MARKS } from '../game/config/run'
+import { roomIds, rooms, worldRules } from '../game/config/world'
+import type { RoomId } from '../game/config/world'
 import { defaultBuild, normalizeBuild } from '../game/core/build'
 import type { Build } from '../game/core/build'
 
@@ -192,4 +194,28 @@ export function createDebugPane(container: HTMLElement, config: GameConfig, prac
     marks.refresh()
     refreshingMarks = false
   }
+}
+
+export function createWorldDebugPane(container: HTMLElement, tuning: typeof worldRules, controls: {
+  shapes: boolean
+  teleport: (room: RoomId) => void
+  setGrate: (open: boolean) => void
+  clearSave: () => void
+}) {
+  const pane = new Pane({ title: 'M6 世界调试', container })
+  const world = pane.addFolder({ title: '箱庭调试', expanded: false })
+  world.addBinding(controls, 'shapes', { label: '墙体 / 门洞 / 交互范围' })
+  const gates = world.addFolder({ title: '铁栅捷径' })
+  gates.addButton({ title: '解锁铁栅' }).on('click', () => controls.setGrate(true))
+  gates.addButton({ title: '重置铁栅' }).on('click', () => controls.setGrate(false))
+  world.addButton({ title: '清空本地存档' }).on('click', controls.clearSave)
+  const travel = world.addFolder({ title: '房间传送' })
+  for (const id of roomIds) {
+    travel.addButton({ title: `${id} · ${rooms[id].name}` }).on('click', () => controls.teleport(id))
+  }
+  const timing = world.addFolder({ title: '切房、镜头与交互', expanded: false })
+  timing.addBinding(tuning, 'transitionFrames', { label: '单段淡变帧数', min: 1, max: 40, step: 1 })
+  timing.addBinding(tuning, 'followRate', { label: '镜头跟随响应', min: 1, max: 25, step: 1 })
+  timing.addBinding(tuning, 'interactionRadius', { label: '交互半径', min: 12, max: 96, step: 1 })
+  timing.addBinding(tuning, 'noticeFrames', { label: '反馈持续帧数', min: 30, max: 300, step: 1 })
 }

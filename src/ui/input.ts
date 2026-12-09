@@ -1,14 +1,14 @@
-import type { CombatInput } from '../game/core/combat'
 import type { Vec2 } from '../game/core/geometry'
+import type { WorldInput } from '../game/core/world-state'
 
 const movementKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD'])
-const actionKeys = { Space: 'dodge', KeyE: 'magic', KeyQ: 'magic', KeyR: 'potion' } as const
+const actionKeys = { Space: 'dodge', KeyE: 'magic', KeyQ: 'magic', KeyR: 'potion', KeyF: 'interact' } as const
 
 export function bindInput(canvas: HTMLCanvasElement, toWorld: (point: Vec2) => Vec2) {
   const keys = new Set<string>()
   let point: Vec2 | undefined
   let attackHeld = false
-  let actions: Pick<CombatInput, 'attackPressed' | 'attackReleased' | 'parry' | 'dodge' | 'magic' | 'potion'> = {}
+  let actions: Omit<WorldInput, 'move' | 'aim' | 'attackHeld'> = {}
 
   function clear() {
     keys.clear()
@@ -61,7 +61,7 @@ export function bindInput(canvas: HTMLCanvasElement, toWorld: (point: Vec2) => V
   canvas.addEventListener('contextmenu', (event) => event.preventDefault())
 
   return {
-    sample(): CombatInput {
+    sample(): WorldInput {
       const input = {
         move: { x: Number(keys.has('KeyD')) - Number(keys.has('KeyA')), y: Number(keys.has('KeyS')) - Number(keys.has('KeyW')) },
         aim: point && toWorld(point),

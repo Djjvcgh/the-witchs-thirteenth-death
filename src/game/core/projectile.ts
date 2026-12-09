@@ -27,11 +27,13 @@ export function projectile(origin: Vec2, facing: number, tuning: { range: number
   return { ...payload, position: origin, facing, radius, speed, damage, remaining: range, contacted: false }
 }
 
-export function advanceProjectile(shot: Projectile, target: Circle) {
+export function advanceProjectile(shot: Projectile, target?: Circle) {
   const travel = direction(shot.facing)
   const distance = Math.min(shot.remaining, shot.speed * STEP_SECONDS)
   const end = { x: shot.position.x + travel.x * distance, y: shot.position.y + travel.y * distance }
-  const contact = shot.contacted ? undefined : segmentCircleContact(shot.position, end, { ...target, radius: target.radius + shot.radius })
+  const contact = target && !shot.contacted
+    ? segmentCircleContact(shot.position, end, { ...target, radius: target.radius + shot.radius })
+    : undefined
   const remaining = Math.max(0, shot.remaining - distance)
   return { end, contact, remaining }
 }
