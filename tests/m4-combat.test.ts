@@ -34,97 +34,99 @@ function duel(id?: EngravingId, mutated = false, weapon: WeaponId = 'sword', mar
   return { config, state, enemy, player, tick, windup, tap, enterPhaseTwo }
 }
 
-test.each([false, true])('雷鸣异化=%s，实测电击、削架势与弹反失败耗精', (mutated) => {
+test.each([false, true])('雷鸣异化=%s，无印记时保留基础电击、削架势与弹反耗精', (mutated) => {
   const hit = duel('thunder', mutated, 'staff')
   hit.windup('arc')
   hit.tick({ parry: true })
-  expect(hit.enemy.hp).toBe(hit.config.enemy.maxHp - (mutated ? 26 : 13))
-  expect(hit.enemy.posture).toBe(hit.config.enemy.maxPosture - (mutated ? 86 : 69))
+  expect(hit.enemy.hp).toBe(hit.config.enemy.maxHp - 13)
+  expect(hit.enemy.posture).toBe(hit.config.enemy.maxPosture - 69)
   expect(hit.player.hp).toBe(100)
   expect(hit.player.stamina).toBe(100)
 
   const miss = duel('thunder', mutated, 'staff')
   miss.tick({ parry: true })
   miss.tick({}, miss.config.weapons.staff.parry.activeFrames)
-  expect(miss.player.stamina).toBe(mutated ? 70 : 82)
+  expect(miss.player.stamina).toBe(82)
 })
 
-test.each([false, true])('残影异化=%s，精准闪避后的实际延迟伤害和闪避耗精', (mutated) => {
+test.each([false, true])('残影异化=%s，精准闪避后的实际延迟伤害和魔法复制', (mutated) => {
   const { tick, windup, enemy, player, config } = duel('shadow', mutated)
   windup('arc', 4)
   tick({ dodge: true })
   tick({}, 3)
   expect(player.hp).toBe(100)
-  expect(player.stamina).toBe(mutated ? 70 : 78)
+  expect(player.stamina).toBe(78)
   config.debug.enemyPaused = true
   tick({}, 24)
   expect(enemy.hp).toBe(config.enemy.maxHp)
   tick()
-  expect(enemy.hp).toBe(config.enemy.maxHp - (mutated ? 22 : 17))
+  expect(enemy.hp).toBe(config.enemy.maxHp - (mutated ? 9 : 17))
+  expect(enemy.mark?.spell).toBe(mutated ? 'fire' : undefined)
   tick({}, 21)
-  expect(enemy.hp).toBe(config.enemy.maxHp - (mutated ? 44 : 17))
+  expect(enemy.hp).toBe(config.enemy.maxHp - (mutated ? 18 : 17))
 })
 
 test.each([false, true])('猩红异化=%s，近战回血、血瓶代价和侵蚀后的血上限', (mutated) => {
   const { tap, tick, player, config } = duel('crimson', mutated, 'sword', 12)
   player.hp = 44
   tap()
-  expect(player.hp).toBe(mutated ? 52 : 48)
+  expect(player.hp).toBe(mutated ? 47 : 48)
   tick({}, 30)
   player.hp = 10
   tick({ potion: true })
   tick({}, config.potion.windupFrames)
-  expect(player.hp).toBeCloseTo(mutated ? 20.868 : 29.76)
-  expect(player.potions).toBe(1)
+  expect(player.hp).toBeCloseTo(mutated ? 10 : 29.76)
+  expect(player.potions).toBe(mutated ? 0 : 1)
 
   const staff = duel('crimson', mutated, 'staff')
   staff.player.hp = 44
   staff.tick({ attackPressed: true, attackReleased: true })
   staff.tick({}, 30)
   expect(staff.enemy.hp).toBe(staff.config.enemy.maxHp - 9)
-  expect(staff.player.hp).toBe(44)
+  expect(staff.player.hp).toBe(mutated ? 47 : 44)
 })
 
 test.each([false, true])('聚魔异化=%s，实测武器回魔、施法耗魔、弹反回魔底线', (mutated) => {
   const { tap, tick, player } = duel('mana', mutated)
   player.mp = 0
   tap()
-  expect(player.mp).toBe(mutated ? 31 : 22)
+  expect(player.mp).toBe(22)
   tick({}, 30)
   player.mp = 60
   player.instantFrames = 30
   tick({ magic: true })
-  expect(player.mp).toBe(mutated ? 32 : 40)
+  expect(player.mp).toBe(mutated ? 50 : 40)
 
   const parry = duel('mana', mutated, 'staff')
   parry.player.mp = 0
   parry.config.weapons.staff.parry.mpGain = 0
   parry.windup('arc')
   parry.tick({ parry: true })
-  expect(parry.player.mp).toBe(mutated ? 22 : 14)
+  expect(parry.player.mp).toBe(14)
 })
 
-test.each([false, true])('回响异化=%s，爆炸真的伤害且施法期间更晚恢复行动', (mutated) => {
+test.each([false, true])('回响异化=%s，延迟爆炸逐段造成伤害', (mutated) => {
   const { tick, player, enemy, config } = duel('echo', mutated)
   player.instantFrames = 30
   tick({ magic: true })
   tick({}, 26)
-  expect(player.action?.kind).toBe(mutated ? 'magic' : undefined)
+  expect(player.action).toBeNull()
   expect(enemy.hp).toBe(config.enemy.maxHp - 19)
   tick({}, 7)
-  expect(enemy.hp).toBe(config.enemy.maxHp - (mutated ? 51 : 37))
-  tick({}, 8)
+  expect(enemy.hp).toBe(config.enemy.maxHp - (mutated ? 31 : 37))
+  tick({}, 19)
+  expect(enemy.hp).toBe(config.enemy.maxHp - (mutated ? 43 : 37))
   expect(player.action).toBeNull()
 })
 
-test.each([false, true])('碎甲异化=%s，蓄力的额外削架势和出招耗精', (mutated) => {
+test.each([false, true])('碎甲异化=%s，蓄力按不同门槛出招并保留基础削架势', (mutated) => {
   const { tick, player, enemy, config } = duel('sunder', mutated)
   tick({ attackPressed: true, attackHeld: true })
-  tick({ attackHeld: true }, config.weapons.sword.charge.holdFrames)
+  tick({ attackHeld: true }, (mutated ? 21 : config.weapons.sword.charge.holdFrames) - 1)
   tick({ attackReleased: true })
-  expect(player.stamina).toBe(mutated ? 58 : 70)
+  expect(player.stamina).toBe(70)
   tick({}, 15)
-  expect(enemy.posture).toBe(config.enemy.maxPosture - (mutated ? 88 : 64))
+  expect(enemy.posture).toBe(config.enemy.maxPosture - 64)
 })
 
 test('恰好半血留在一阶段，实际命中跌破半血才切换且清除旧招', () => {

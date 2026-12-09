@@ -23,7 +23,7 @@ const choiceGlyphs: Record<string, string> = {
 }
 
 export function engravingName(id: EngravingId, build: Build): string {
-  return `${engravings[id].name}${build.mutations?.includes(id) ? ' · 异化' : ''}`
+  return build.mutations?.includes(id) ? `${engravings[id].name} · ${mutations[id].name}` : engravings[id].name
 }
 
 export function buildSummary(build: Build): string {
@@ -139,7 +139,7 @@ export function bindBuildScreen(form: HTMLFormElement, config: GameConfig, start
     skip.querySelector('input')!.disabled = !choices
     current.textContent = `当前构筑 · ${buildSummary(build)}`
     offers.replaceChildren(...(choices ?? []).map(({ id, kind }) => kind === 'mutation'
-      ? choice('evolution', id, `${engravings[id].name} · 异化`, mutations[id].detail, mutations[id].cost)
+      ? choice('evolution', id, `${engravings[id].name} · ${mutations[id].name}`, mutations[id].detail, mutations[id].cost)
       : choice('evolution', id, `${engravings[id].name} · 新刻印`, engravings[id].detail)))
     replaceOptions.replaceChildren(...build.engravings.map((id) => choice('replace', id, engravingName(id, build))))
     submit.textContent = choices ? '确认重战' : '开始试炼'

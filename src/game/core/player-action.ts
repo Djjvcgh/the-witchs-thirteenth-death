@@ -6,9 +6,9 @@ type Phase = 'windup' | 'active' | 'recovery'
 type Action = { phase: Phase; frame: number; facing: number; resolved: boolean }
 
 export type PlayerAction = Action & (
-  | { kind: 'attack'; weapon: WeaponId; release: 'attack' | 'charge' | null }
-  | { kind: 'magic'; instant: boolean; cost: number; spell: SpellId; aim: Vec2 | undefined; extraRecoveryFrames: number }
-  | { kind: 'charge'; weapon: WeaponId }
+  | { kind: 'attack'; weapon: WeaponId; release: 'attack' | 'charge' | null; holdFrames: number; recoveryCut: number; canCancel: boolean }
+  | { kind: 'magic'; instant: boolean; mpCost: number; hpCost: number; refundRatio: number; recoveryScale: number; spell: SpellId; aim: Vec2 | undefined }
+  | { kind: 'charge'; weapon: WeaponId; staminaCost: number }
   | { kind: 'potion' }
   | { kind: 'parry'; weapon: WeaponId }
   | { kind: 'dodge' }
@@ -24,19 +24,22 @@ export function phaseFrames(action: PlayerAction, config: GameConfig): number {
   switch (action.phase) {
     case 'windup': return timing.windupFrames
     case 'active': return timing.activeFrames
-    case 'recovery': return timing.recoveryFrames + (action.kind === 'magic' ? action.extraRecoveryFrames : 0)
+    case 'recovery':
+      if (action.kind === 'magic') return Math.max(1, Math.ceil(timing.recoveryFrames * action.recoveryScale))
+      if (action.kind === 'attack') return Math.max(1, timing.recoveryFrames - action.recoveryCut)
+      return timing.recoveryFrames
   }
 }
 
 export function canCancelAttack(action: PlayerAction | null, config: GameConfig): boolean {
-  if (action?.kind !== 'attack' || action.phase !== 'recovery') return false
+  if (action?.kind !== 'attack' || action.phase !== 'recovery' || !action.canCancel) return false
   const timing = config.weapons[action.weapon].attack
-  return action.frame >= Math.ceil(timing.recoveryFrames * timing.cancelFrom)
+  return action.frame >= Math.ceil(phaseFrames(action, config) * timing.cancelFrom)
 }
 
-export function chargeReady(action: PlayerAction | null, config: GameConfig): boolean {
+export function chargeReady(action: PlayerAction | null, _config: GameConfig): boolean {
   return action?.kind === 'attack' && action.phase === 'windup' && action.release === null
-    && action.frame >= config.weapons[action.weapon].charge.holdFrames
+    && action.frame >= action.holdFrames
 }
 
 function within(frame: number, start: number, frames: number): boolean {

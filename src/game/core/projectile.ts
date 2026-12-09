@@ -14,8 +14,9 @@ interface Flight {
 }
 
 export type Payload =
-  | { kind: 'weapon'; weapon: WeaponId; action: 'attack' | 'charge' }
-  | { kind: 'spell'; spell: SpellId; instant: boolean }
+  | { kind: 'weapon'; weapon: WeaponId; action: 'attack' }
+  | { kind: 'weapon'; weapon: WeaponId; action: 'charge'; staminaCost: number }
+  | { kind: 'spell'; spell: SpellId; instant: boolean; backlashDamage: number }
   | { kind: 'boss' }
   | { kind: 'reflected'; postureDamage: number }
 

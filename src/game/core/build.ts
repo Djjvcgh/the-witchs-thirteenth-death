@@ -1,6 +1,7 @@
 import { ENGRAVING_SLOTS } from '../config/arsenal'
 import type { EngravingId, SpellId, WeaponId } from '../config/arsenal'
 import type { GameConfig } from '../config/combat'
+import { deathMarkStats } from './death-marks'
 
 export interface Build {
   weapon: WeaponId
@@ -17,13 +18,13 @@ export function normalizeBuild(build: Build): Build {
   return { weapon: build.weapon, spell: build.spell, engravings, ...(mutations.length ? { mutations } : {}) }
 }
 
-export function engravingTuning<K extends EngravingId>(id: K, build: Build, config: GameConfig): GameConfig['engravings'][K] {
-  const tuning: GameConfig['engravings'] = build.mutations?.includes(id) ? config.mutations : config.engravings
-  return tuning[id]
+export function crimsonBerserk(build: Build, hp: number, marks: number, config: GameConfig): boolean {
+  const { berserkHpRatio, berserkDeathMarks } = config.engravings.crimson
+  return build.weapon === 'sword' && build.engravings.includes('crimson') && !build.mutations?.includes('crimson')
+    && (marks >= berserkDeathMarks || hp < deathMarkStats(marks, config).maxHp * berserkHpRatio)
 }
 
-export function spellCost(weapon: WeaponId, config: GameConfig, build?: Build): number {
+export function spellCost(weapon: WeaponId, config: GameConfig): number {
   const multiplier = weapon === 'staff' ? config.weapons.staff.mpScale : 1
-  const extraCost = build?.mutations?.includes('mana') ? config.mutations.mana.extraMpCost : 0
-  return Math.min(config.player.maxMp, Math.ceil(config.magic.mpCost * multiplier) + extraCost)
+  return Math.min(config.player.maxMp, Math.ceil(config.magic.mpCost * multiplier))
 }

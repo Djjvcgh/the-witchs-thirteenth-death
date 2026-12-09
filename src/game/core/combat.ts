@@ -5,9 +5,9 @@ import type { BossMove } from '../config/boss'
 import type { GameConfig } from '../config/combat'
 import { bossArea, phaseTwoThreshold, recoverBossPosture, stepBoss, threatArea } from './boss'
 import type { BossAction, BossThreat } from './boss'
-import { defaultBuild, engravingTuning, normalizeBuild, spellCost } from './build'
+import { crimsonBerserk, defaultBuild, normalizeBuild, spellCost } from './build'
 import type { Build } from './build'
-import { damageBoss, damagePosture, defenseSynergy, effect, impact, notice, spellHit, tickDelayedEffects, weaponHit } from './combat-effects'
+import { contractWeaponHeal, damageBoss, damagePosture, defenseSynergy, effect, impact, notice, payLife, spellHit, startEcho, tickDelayedEffects, weaponHit } from './combat-effects'
 import type { DelayedEffect, SynergyEffect } from './combat-effects'
 import { clampDeathMarks, deathMarkStats } from './death-marks'
 import { STEP_SECONDS } from './fixed-step'
@@ -43,8 +43,12 @@ interface Player extends Body {
   stamina: number
   mp: number
   potions: number
+  sealedPotions: number
   instantFrames: number
   parryProtectionFrames: number
+  dodgeLockFrames: number
+  manaMarkCooldown: number
+  quickChargeReady: boolean
   regenDelay: number
   action: PlayerAction | null
   queued: QueuedAction | null
@@ -87,6 +91,8 @@ export function arenaSize(config: GameConfig): Vec2 {
 export function createCombat(config: GameConfig, build = defaultBuild, seed = 11, marks = 0): CombatState {
   const arena = arenaSize(config)
   const deathMarks = clampDeathMarks(marks)
+  const equipped = normalizeBuild(build)
+  const bloodContract = equipped.mutations?.includes('crimson')
   return {
     player: {
       position: { x: arena.x / 2 - 42, y: arena.y / 2 + 10 },
@@ -95,9 +101,13 @@ export function createCombat(config: GameConfig, build = defaultBuild, seed = 11
       hp: deathMarkStats(deathMarks, config).maxHp,
       stamina: config.player.maxStamina,
       mp: config.player.maxMp,
-      potions: config.potion.charges,
+      potions: bloodContract ? 0 : config.potion.charges,
+      sealedPotions: bloodContract ? config.potion.charges : 0,
       instantFrames: 0,
       parryProtectionFrames: 0,
+      dodgeLockFrames: 0,
+      manaMarkCooldown: 0,
+      quickChargeReady: false,
       regenDelay: 0,
       action: null,
       queued: null,
@@ -113,7 +123,7 @@ export function createCombat(config: GameConfig, build = defaultBuild, seed = 11
       rng: seed,
       mark: null,
     },
-    build: normalizeBuild(build),
+    build: equipped,
     deathMarks,
     projectiles: [],
     delayed: [],
@@ -125,7 +135,18 @@ export function createCombat(config: GameConfig, build = defaultBuild, seed = 11
 }
 
 export function setBuild(state: CombatState, build: Build): void {
-  state.build = normalizeBuild(build)
+  const equipped = normalizeBuild(build)
+  const bloodContract = Boolean(equipped.mutations?.includes('crimson'))
+  const { player } = state
+  if (bloodContract !== Boolean(state.build.mutations?.includes('crimson'))) {
+    const available = player.potions
+    player.potions = player.sealedPotions
+    player.sealedPotions = available
+    if (bloodContract && player.action?.kind === 'potion') player.action = null
+  }
+  if (!equipped.mutations?.includes('shadow')) player.dodgeLockFrames = 0
+  if (!equipped.engravings.includes('sunder')) player.quickChargeReady = false
+  state.build = equipped
 }
 
 export function setDeathMarks(state: CombatState, marks: number, config: GameConfig): void {
@@ -207,7 +228,7 @@ function baseAction(facing: number, phase: PlayerAction['phase'] = 'windup') {
 function captureInput(player: Player, input: CombatInput, config: GameConfig): void {
   const action = player.action
   if (action?.kind === 'attack' && action.phase === 'windup' && action.release === null) {
-    if (input.attackReleased) action.release = action.frame >= config.weapons[action.weapon].charge.holdFrames ? 'charge' : 'attack'
+    if (input.attackReleased) action.release = action.frame >= action.holdFrames ? 'charge' : 'attack'
     else if (!input.attackHeld) player.action = null
   }
 
@@ -229,21 +250,26 @@ function advanceAction(state: CombatState, config: GameConfig): void {
     action.facing = player.facing
     if (action.release === null) return
     if (action.release === 'charge') {
-      const extra = state.build.mutations?.includes('sunder') ? config.mutations.sunder.extraChargeCost : 0
-      const cost = config.weapons[action.weapon].charge.staminaCost + extra
+      const cost = config.weapons[action.weapon].charge.staminaCost
       if (player.stamina < cost) {
         player.action = null
         notice(state, config, '精力不足，无法蓄力斩击')
         return
       }
       spendStamina(player, cost, config)
-      player.action = { kind: 'charge', weapon: action.weapon, ...baseAction(player.facing) }
+      player.quickChargeReady = false
+      player.action = { kind: 'charge', weapon: action.weapon, staminaCost: cost, ...baseAction(player.facing) }
       return
     }
   }
 
   if (action.frame < phaseFrames(action, config)) return
-  if (action.kind === 'dodge' || action.phase === 'recovery') {
+  if (action.kind === 'dodge') {
+    if (!action.resolved && state.build.mutations?.includes('shadow')) player.dodgeLockFrames = config.mutations.shadow.dodgeLockFrames
+    player.action = null
+    return
+  }
+  if (action.phase === 'recovery') {
     player.action = null
     return
   }
@@ -251,8 +277,7 @@ function advanceAction(state: CombatState, config: GameConfig): void {
     action.phase = 'active'
   } else {
     if (action.kind === 'parry' && !action.resolved) {
-      const extra = state.build.mutations?.includes('thunder') ? config.mutations.thunder.extraParryCost : 0
-      spendStamina(player, config.weapons[action.weapon].parry.failureCost + extra, config)
+      spendStamina(player, config.weapons[action.weapon].parry.failureCost, config)
       notice(state, config, '弹反失败，消耗精力')
     }
     if ((action.kind === 'attack' || action.kind === 'charge') && !action.resolved) {
@@ -280,8 +305,11 @@ function startQueuedAction(state: CombatState, input: CombatInput, config: GameC
   const facing = player.facing
   switch (kind) {
     case 'dodge': {
-      const extra = state.build.mutations?.includes('shadow') ? config.mutations.shadow.extraDodgeCost : 0
-      const cost = config.dodge.staminaCost + extra
+      if (player.dodgeLockFrames > 0) {
+        notice(state, config, '幻影夺舍 · 闪避冷却')
+        return
+      }
+      const cost = config.dodge.staminaCost
       if (player.stamina < cost) {
         notice(state, config, '精力不足，无法闪避')
         return
@@ -290,22 +318,43 @@ function startQueuedAction(state: CombatState, input: CombatInput, config: GameC
       player.action = { kind, ...baseAction(angleTo({ x: 0, y: 0 }, input.move, facing), 'active') }
       break
     }
-    case 'attack':
-      player.action = { kind, weapon: state.build.weapon, ...baseAction(facing), release: input.attackHeld && !input.attackReleased ? null : 'attack' }
+    case 'attack': {
+      const { weapon, mutations } = state.build
+      const heavy = mutations?.includes('sunder')
+      const holdScale = heavy ? config.mutations.sunder.chargeHoldScale : 1
+      const chargeCut = player.quickChargeReady ? config.engravings.sunder.nextChargeCut : 0
+      const holdFrames = Math.max(1, Math.ceil(config.weapons[weapon].charge.holdFrames * holdScale) - chargeCut)
+      const recoveryCut = crimsonBerserk(state.build, player.hp, state.deathMarks, config) ? config.engravings.crimson.berserkRecoveryCut : 0
+      player.action = { kind, weapon, holdFrames, recoveryCut, canCancel: !heavy, ...baseAction(facing),
+        release: input.attackHeld && !input.attackReleased ? null : 'attack' }
       break
+    }
     case 'magic': {
-      const cost = spellCost(state.build.weapon, config, state.build)
-      if (player.mp < cost) {
+      const instant = queued.instantAtPress || player.instantFrames > 0
+      const { weapon, spell, mutations } = state.build
+      if (!instant && mutations?.includes('echo')) {
+        notice(state, config, '禁咒回响 · 需要瞬时咏唱')
+        return
+      }
+      const blood = instant && mutations?.includes('crimson')
+      const overload = instant && mutations?.includes('mana')
+      const mpCost = blood ? 0 : spellCost(weapon, config)
+      if (player.mp < mpCost) {
         notice(state, config, '魔力不足')
         return
       }
-      const instant = queued.instantAtPress || player.instantFrames > 0
       if (instant) player.instantFrames = 0
-      const extraRecoveryFrames = state.build.mutations?.includes('echo') ? config.mutations.echo.extraRecoveryFrames : 0
-      player.action = { kind, ...baseAction(facing, instant ? 'active' : 'windup'), instant, cost, extraRecoveryFrames, spell: state.build.spell, aim: input.aim }
+      player.action = { kind, ...baseAction(facing, instant ? 'active' : 'windup'), instant, mpCost, spell, aim: input.aim,
+        hpCost: blood ? config.mutations.crimson.instantHpCost : 0,
+        refundRatio: overload ? config.mutations.mana.instantRefundRatio : 0,
+        recoveryScale: overload ? config.mutations.mana.instantRecoveryScale : 1 }
       break
     }
     case 'potion':
+      if (state.build.mutations?.includes('crimson')) {
+        notice(state, config, '血祭契约 · 血瓶已封禁')
+        return
+      }
       if (player.potions === 0) {
         notice(state, config, '血瓶已用尽')
         return
@@ -326,8 +375,7 @@ function resolvePlayerAction(state: CombatState, config: GameConfig): void {
 
   if (action.kind === 'potion') {
     const maxHp = deathMarkStats(state.deathMarks, config).maxHp
-    const scale = state.build.mutations?.includes('crimson') ? config.mutations.crimson.potionHealScale : 1
-    player.hp = Math.min(maxHp, player.hp + maxHp * config.potion.healFraction * scale)
+    player.hp = Math.min(maxHp, player.hp + maxHp * config.potion.healFraction)
     player.potions--
     action.resolved = true
     notice(state, config, '饮用血瓶，恢复生命')
@@ -335,20 +383,15 @@ function resolvePlayerAction(state: CombatState, config: GameConfig): void {
   }
 
   if (action.kind === 'magic') {
-    player.mp = Math.max(0, player.mp - action.cost)
+    player.mp = Math.max(0, player.mp - action.mpCost * (1 - action.refundRatio))
+    if (action.hpCost > 0) payLife(state, action.hpCost, config.mutations.crimson.minimumHp)
     action.resolved = true
     const tuning = config.spells[action.spell]
-    state.projectiles.push(projectile(player.position, action.facing, tuning, { kind: 'spell', spell: action.spell, instant: action.instant }))
-    if (state.build.engravings.includes('echo')) {
-      const distance = action.aim ? Math.min(tuning.range, Math.hypot(action.aim.x - player.position.x, action.aim.y - player.position.y)) : tuning.range
-      const travel = direction(action.facing)
-      const { radius, damage, delayFrames } = engravingTuning('echo', state.build, config)
-      state.delayed.push({
-        kind: 'echo', remaining: delayFrames, radius, damage,
-        position: { x: player.position.x + travel.x * distance, y: player.position.y + travel.y * distance },
-      })
-    }
-    notice(state, config, `${action.instant ? '瞬时咏唱 · ' : ''}${spells[action.spell].name}释放`)
+    const backlashDamage = state.build.mutations?.includes('mana') ? config.mutations.mana.backlashDamage : 0
+    state.projectiles.push(projectile(player.position, action.facing, tuning, { kind: 'spell', spell: action.spell, instant: action.instant, backlashDamage }))
+    startEcho(state, config, action)
+    const costNote = action.hpCost > 0 ? '血祭契约 · ' : action.refundRatio > 0 ? '魔力过载 · ' : ''
+    notice(state, config, `${costNote}${action.instant ? '瞬时咏唱 · ' : ''}${spells[action.spell].name}释放`)
     return
   }
 
@@ -357,14 +400,17 @@ function resolvePlayerAction(state: CombatState, config: GameConfig): void {
     const area = playerSector(player, tuning, action.facing)
     if (sectorOverlapsCircle(area, { center: enemy.position, radius: config.enemy.radius })) {
       action.resolved = true
-      weaponHit(state, config, 'sword', 'attack', tuning.damage)
+      weaponHit(state, config, 'sword', tuning.damage, { kind: 'attack' })
     }
     return
   }
 
   const tuning = action.kind === 'charge' ? config.weapons[action.weapon].charge : config.weapons.staff.attack
   action.resolved = true
-  state.projectiles.push(projectile(player.position, action.facing, tuning, { kind: 'weapon', weapon: action.weapon, action: action.kind }))
+  const payload = { kind: 'weapon' as const, weapon: action.weapon }
+  state.projectiles.push(projectile(player.position, action.facing, tuning, action.kind === 'charge'
+    ? { ...payload, action: 'charge', staminaCost: action.staminaCost }
+    : { ...payload, action: 'attack' }))
   notice(state, config, action.kind === 'attack' ? '星辉魔弹发射' : action.weapon === 'sword' ? '蓄力剑气释放' : '蓄力穿透释放')
 }
 
@@ -395,7 +441,7 @@ function receiveAttack(state: CombatState, config: GameConfig, move: BossMove | 
       action.frame = 0
       player.parryProtectionFrames = tuning.protectionFrames
       player.stamina = Math.min(config.player.maxStamina, player.stamina + tuning.staminaGain)
-      const gain = Math.max(spellCost(state.build.weapon, config, state.build), spellCost(action.weapon, config, state.build), tuning.mpGain, config.dodge.mpGain + 1)
+      const gain = Math.max(spellCost(state.build.weapon, config), spellCost(action.weapon, config), tuning.mpGain, config.dodge.mpGain + 1)
       player.mp = Math.min(config.player.maxMp, player.mp + gain)
       player.instantFrames = config.magic.instantFrames
       if (!shot && enemy.action.phase !== 'vulnerable') enemy.action = { phase: 'parried', elapsed: 0 }
@@ -408,7 +454,7 @@ function receiveAttack(state: CombatState, config: GameConfig, move: BossMove | 
           radius: shot.radius, range: staff.reflectionRange, speed: staff.reflectionSpeed, damage: staff.reflectionDamage,
         }, { kind: 'reflected', postureDamage: staff.reflectionPosture }))
       }
-      const extraPosture = defenseSynergy(state, config, 'parry')
+      const extraPosture = defenseSynergy(state, config, 'parry', Boolean(shot))
       const posture = shot ? tuning.projectilePostureDamage : tuning.postureDamage
       damagePosture(state, posture + extraPosture, config)
       return
@@ -422,7 +468,10 @@ function receiveAttack(state: CombatState, config: GameConfig, move: BossMove | 
 function hurtPlayer(state: CombatState, config: GameConfig, damage: number, attackName: string): void {
   const { player } = state
   if (config.debug.invincible || player.parryProtectionFrames > 0 || damage === 0) return
-  player.hp = Math.max(0, player.hp - damage)
+  const action = player.action
+  const charging = action?.kind === 'charge' || (action?.kind === 'attack' && action.phase === 'windup' && action.release !== 'attack')
+  const scale = charging && state.build.mutations?.includes('sunder') ? config.mutations.sunder.incomingDamageScale : 1
+  player.hp = Math.max(0, player.hp - damage * scale)
   impact(state, config, 'received', 'player')
   if (player.action?.kind === 'potion' && player.action.phase === 'windup') {
     player.action = null
@@ -488,13 +537,17 @@ function tickProjectiles(state: CombatState, config: GameConfig, bounds: Vec2): 
           receiveAttack(state, config, 'volley', contact, shot)
           break
         case 'weapon':
-          weaponHit(state, config, shot.weapon, shot.action, shot.damage)
+          weaponHit(state, config, shot.weapon, shot.damage, shot.action === 'charge'
+            ? { kind: 'charge', staminaCost: shot.staminaCost }
+            : { kind: 'attack' })
           break
         case 'spell':
           spellHit(state, config, shot.spell, shot.damage, shot.instant)
           break
         case 'reflected':
+          if (state.enemy.action.phase === 'transition') break
           damageBoss(state, shot.damage, config)
+          contractWeaponHeal(state, config)
           effect(state, 'reflection')
           notice(state, config, '屏障反弹 · 星屑命中')
           damagePosture(state, shot.postureDamage, config)
@@ -504,7 +557,15 @@ function tickProjectiles(state: CombatState, config: GameConfig, bounds: Vec2): 
       if (!(shot.kind === 'weapon' && shot.weapon === 'staff' && shot.action === 'charge')) continue
       shot.contacted = true
     }
-    if (remaining === 0 || end.x < 0 || end.x > bounds.x || end.y < 0 || end.y > bounds.y) continue
+    if (remaining === 0 || end.x < 0 || end.x > bounds.x || end.y < 0 || end.y > bounds.y) {
+      const { player } = state
+      const protectedPlayer = config.debug.invincible || player.parryProtectionFrames > 0 || dodgeInvulnerable(player.action, config)
+      if (shot.kind === 'spell' && shot.backlashDamage > 0 && !protectedPlayer) {
+        payLife(state, shot.backlashDamage, config.mutations.mana.minimumHp)
+        notice(state, config, '魔力过载 · 落空反噬')
+      }
+      continue
+    }
     shot.position = end
     shot.remaining = remaining
     state.projectiles.push(shot)
@@ -546,6 +607,8 @@ export function stepCombat(state: CombatState, input: CombatInput, config: GameC
   if (state.notice && --state.notice.frames <= 0) state.notice = null
   if (player.regenDelay > 0) player.regenDelay--
   else player.stamina = Math.min(config.player.maxStamina, player.stamina + config.stamina.regenPerSecond * STEP_SECONDS)
+  if (player.dodgeLockFrames > 0) player.dodgeLockFrames--
+  if (player.manaMarkCooldown > 0) player.manaMarkCooldown--
 
   advanceAction(state, config)
   startQueuedAction(state, input, config)

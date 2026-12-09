@@ -13,7 +13,8 @@ export type BossThreat =
   | { kind: 'zone'; position: Vec2; remaining: number; nextPulse: number }
 
 export type BossAction =
-  | { phase: 'idle' | 'parried' | 'vulnerable' | 'transition'; elapsed: number }
+  | { phase: 'idle' | 'parried' | 'transition'; elapsed: number }
+  | { phase: 'vulnerable'; elapsed: number; damageTaken?: number }
   | (Attacking & { phase: 'windup' | 'impact' | 'recovery' })
 
 export function chooseBossMove(distance: number, sample: number, config: GameConfig): BossMove {

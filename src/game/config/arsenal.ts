@@ -10,22 +10,22 @@ export const spells = {
 } as const
 
 export const engravings = {
-  thunder: { name: '雷鸣', detail: '完美弹反释放范围电击，额外削架势。' },
-  shadow: { name: '残影', detail: '精准闪避后留下延迟追击的残影。' },
-  crimson: { name: '猩红', detail: '月蚀魔剑命中后恢复生命。' },
-  mana: { name: '聚魔', detail: '武器命中额外回魔。' },
-  echo: { name: '回响', detail: '主动施法在瞄准点引发延迟爆炸。' },
-  sunder: { name: '碎甲', detail: '蓄力命中额外削架势。' },
+  thunder: { name: '雷鸣', detail: '完美弹反释放范围电击、削架势，并延长已有的元素印记。' },
+  shadow: { name: '残影', detail: '精准闪避留下延迟追击，视同武器命中，可引爆烈焰并触发聚魔、猩红。' },
+  crimson: { name: '猩红', detail: '魔剑近战吸血。生命低于六成或至少四层死痕时，吸血增强且普攻收招加快。' },
+  mana: { name: '聚魔', detail: '武器命中额外回魔。满魔时下一次武器命中免费挂当前魔法印记，触发后进入冷却。' },
+  echo: { name: '回响', detail: '主动施法留下延迟爆炸。施法后消耗的印记可在回响命中时续挂一次。' },
+  sunder: { name: '碎甲', detail: '蓄力命中额外削架势。命中倒地首领返还一半蓄力精力，并加快下一次蓄力。' },
 } as const
 
 export const mutations = {
-  thunder: { detail: '完美弹反的电击范围更广，伤害和削架势更高。', cost: '弹反失败时额外消耗精力。' },
-  shadow: { detail: '精准闪避留下两道更强的延迟追击。', cost: '每次闪避额外消耗精力。' },
-  crimson: { detail: '月蚀魔剑命中时恢复更多生命。', cost: '血瓶回复量降低。' },
-  mana: { detail: '武器命中时恢复更多魔力。', cost: '主动施法额外消耗魔力。' },
-  echo: { detail: '回响爆炸范围更广、伤害更高。', cost: '主动施法的后摇延长，瞬时咏唱也受影响。' },
-  sunder: { detail: '蓄力命中时大幅削减架势。', cost: '蓄力出招额外消耗精力。' },
-} as const satisfies Record<keyof typeof engravings, { detail: string; cost: string }>
+  thunder: { name: '劫雷共鸣', detail: '完美弹反直接终结现有印记：引爆烈焰、粉碎冰霜，或连落两道天雷。', cost: '武器普攻不再回魔。' },
+  shadow: { name: '幻影夺舍', detail: '精准闪避留下两道延迟残影，复制当前主动魔法并挂印记。', cost: '普通闪避结束后短时间内无法再次闪避。' },
+  crimson: { name: '血祭契约', detail: '所有武器命中与元素印记终结均可吸血。瞬时咏唱以生命替代魔力。', cost: '无法携带或使用血瓶。' },
+  mana: { name: '魔力过载', detail: '瞬时咏唱返还一半魔力，施法后摇减半。', cost: '主动魔法落空会反噬生命。' },
+  echo: { name: '禁咒回响', detail: '瞬时咏唱触发两次回响爆炸，每次命中附带削架势。', cost: '只能通过瞬时咏唱施法。' },
+  sunder: { name: '崩魂重压', detail: '缩短蓄力长按门槛，蓄力命中强效终结现有的任意元素印记。', cost: '长按及蓄力出招期间承伤 1.5 倍，普攻后摇无法取消。' },
+} as const satisfies Record<keyof typeof engravings, { name: string; detail: string; cost: string }>
 
 export type WeaponId = keyof typeof weapons
 export type SpellId = keyof typeof spells
@@ -64,20 +64,20 @@ export function createArsenal() {
       lightning: { range: 145, speed: 740, radius: 5, damage: 18, markFrames: 270, strikeDamage: 21 },
     },
     engravings: {
-      thunder: { radius: 100, damage: 13, postureDamage: 29 },
+      thunder: { radius: 100, damage: 13, postureDamage: 29, markExtensionFrames: 90, volleyPostureScale: 0.25 },
       shadow: { delayFrames: 25, range: 130, damage: 17 },
-      crimson: { heal: 4 },
-      mana: { gain: 8 },
+      crimson: { heal: 3, berserkHeal: 1, berserkHpRatio: 0.6, berserkDeathMarks: 4, berserkRecoveryCut: 1 },
+      mana: { gain: 8, markCooldownFrames: 180 },
       echo: { delayFrames: 33, radius: 30, damage: 18 },
-      sunder: { postureDamage: 24 },
+      sunder: { postureDamage: 24, staminaRefundRatio: 0.5, nextChargeCut: 6 },
     },
     mutations: {
-      thunder: { radius: 124, damage: 26, postureDamage: 46, extraParryCost: 12 },
-      shadow: { delayFrames: 25, secondDelayFrames: 46, range: 145, damage: 22, extraDodgeCost: 8 },
-      crimson: { heal: 9, potionHealScale: 0.55 },
-      mana: { gain: 17, extraMpCost: 8 },
-      echo: { delayFrames: 33, radius: 49, damage: 32, extraRecoveryFrames: 15 },
-      sunder: { postureDamage: 48, extraChargeCost: 12 },
+      thunder: { lightningStrikes: 2 },
+      shadow: { secondDelayFrames: 46, copyDamage: 9, dodgeLockFrames: 30 },
+      crimson: { weaponHeal: 3, markHeal: 3, instantHpCost: 5, minimumHp: 1 },
+      mana: { instantRefundRatio: 0.5, instantRecoveryScale: 0.5, backlashDamage: 8, minimumHp: 1 },
+      echo: { secondDelayFrames: 52, pulseDamage: 12, postureDamage: 10 },
+      sunder: { chargeHoldScale: 0.75, incomingDamageScale: 1.5, finisherScale: 1.1, lightningPosture: 12 },
     },
   }
 }

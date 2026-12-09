@@ -1,6 +1,6 @@
 import { Pane } from 'tweakpane'
 import type { FolderApi } from '@tweakpane/core'
-import { ENGRAVING_SLOTS, engravings, spells, weapons } from '../game/config/arsenal'
+import { ENGRAVING_SLOTS, engravings, mutations, spells, weapons } from '../game/config/arsenal'
 import type { EngravingId } from '../game/config/arsenal'
 import { bossMoveIds, bossMoves } from '../game/config/boss'
 import type { BossMode } from '../game/config/boss'
@@ -26,9 +26,18 @@ const tuningControls: Record<string, NumericControl> = {
   markFrames: ['印记·帧', 1, 600], burstDamage: ['引爆伤害', 0, 180], slowScale: ['冰霜移速倍率', 0, 1, 0.01],
   shatterPosture: ['粉碎削架势', 0, 100], strikeDamage: ['落雷伤害', 0, 180],
   delayFrames: ['延迟·帧', 1, 180], heal: ['命中回血', 0, 60], gain: ['额外回魔', 0, 60],
-  secondDelayFrames: ['第二残影延迟·帧', 1, 180], extraParryCost: ['弹反失败额外耗精', 0, 60],
-  extraDodgeCost: ['闪避额外耗精', 0, 60], potionHealScale: ['血瓶回复倍率', 0, 1, 0.05],
-  extraMpCost: ['施法额外耗魔', 0, 60], extraRecoveryFrames: ['施法额外后摇·帧', 0, 90], extraChargeCost: ['蓄力额外耗精', 0, 60],
+  secondDelayFrames: ['第二段延迟·帧', 1, 180], markExtensionFrames: ['印记延长·帧', 0, 360],
+  volleyPostureScale: ['弹反星屑额外削架势倍率', 0, 1, 0.05], lightningStrikes: ['共鸣落雷次数', 1, 3],
+  berserkHeal: ['狂战额外吸血', 0, 20], berserkHpRatio: ['狂战触发血量比例', 0, 1, 0.05],
+  berserkDeathMarks: ['狂战触发死痕', 0, MAX_DEATH_MARKS], berserkRecoveryCut: ['狂战缩短普攻后摇·帧', 0, 18],
+  markCooldownFrames: ['聚魔挂印冷却·帧', 0, 600], staminaRefundRatio: ['倒地蓄力返精比例', 0, 1, 0.05],
+  nextChargeCut: ['下次蓄力缩短·帧', 0, 30], chargeHoldScale: ['异化蓄力门槛倍率', 0.1, 1, 0.05],
+  incomingDamageScale: ['蓄力承伤倍率', 1, 3, 0.05], finisherScale: ['元素终结倍率', 1, 2, 0.05],
+  lightningPosture: ['落雷额外削架势', 0, 100], copyDamage: ['残影复制伤害', 0, 100],
+  dodgeLockFrames: ['非精准闪避冷却·帧', 0, 120], weaponHeal: ['武器命中吸血', 0, 30],
+  markHeal: ['印记触发吸血', 0, 30], instantHpCost: ['瞬时咏唱耗血', 0, 40], minimumHp: ['最低保留生命', 1, 52],
+  instantRefundRatio: ['瞬时咏唱返魔比例', 0, 1, 0.05], instantRecoveryScale: ['瞬时咏唱后摇倍率', 0.1, 1, 0.05],
+  backlashDamage: ['落空反噬伤害', 0, 40], pulseDamage: ['单段回响伤害', 0, 100],
   hpLossPercent: ['每层降低生命上限 %', 0, 8, 0.1], damageGainPercent: ['每层增加伤害 %', 0, 25, 0.1],
   thresholdPercent: ['二阶段血量阈值 %', 1, 95], transitionFrames: ['转阶段演出·帧', 1, 180],
   durationFrames: ['持续·帧', 1, 600],
@@ -43,6 +52,7 @@ const tuningControls: Record<string, NumericControl> = {
   approachDistance: ['贴近距离', 16, 180], pressureDistance: ['远距判定', 24, 300], trackingRatio: ['前摇追踪比例', 0, 0.95, 0.01],
   leadRatio: ['星屑预判比例', 0, 1, 0.05],
   parriedFrames: ['被弹硬直·帧', 1, 180], vulnerableFrames: ['倒地易伤·帧', 1, 360], vulnerability: ['易伤倍率', 1, 3, 0.05],
+  engravingBurstSoftRatio: ['倒地连携伤害衰减起点', 0, 1, 0.01], engravingBurstLimitRatio: ['倒地连携伤害上限', 0.01, 1, 0.01],
   maxPosture: ['架势上限', 1, 300], shots: ['发射次数', 1, 8], intervalFrames: ['连射间隔·帧', 1, 90],
   postureRegenDelayFrames: ['回架势延迟·帧', 0, 600], postureRegenPerSecond: ['每秒回架势', 0, 80, 0.5],
   knockbackFrames: ['击退持续·帧', 1, 36], shakeFrames: ['震屏持续·帧', 0, 60], flashFrames: ['高光持续·帧', 0, 60],
@@ -64,7 +74,7 @@ function labels<T extends string>(catalog: Record<T, { name: string }>): Record<
 export function createDebugPane(container: HTMLElement, config: GameConfig, practiceActions: {
   changeBuild: (build: Build) => void; setMarks: (marks: number) => void; jumpToPhaseTwo: () => void;
 }) {
-  const pane = new Pane({ title: 'M4 战斗调试', container })
+  const pane = new Pane({ title: 'M5.5 战斗调试', container })
   const folder = (title: string) => pane.addFolder({ title, expanded: false })
   const practice = pane.addFolder({ title: '叠层与练功' })
   const options: Record<string, BossMode> = { 自动选招: 'auto', ...labels(bossMoves) }
@@ -84,6 +94,7 @@ export function createDebugPane(container: HTMLElement, config: GameConfig, prac
   const equipped = { weapon: defaultBuild.weapon, spell: defaultBuild.spell }
   const ids = Object.keys(engravings) as EngravingId[]
   const checked = Object.fromEntries(ids.map((id) => [id, false])) as Record<EngravingId, boolean>
+  const mutated = { ...checked }
   let syncing = false
   let equippedBuild = defaultBuild
   const sync = (build: Build) => {
@@ -91,9 +102,13 @@ export function createDebugPane(container: HTMLElement, config: GameConfig, prac
     equippedBuild = build
     equipped.weapon = build.weapon
     equipped.spell = build.spell
-    for (const id of ids) checked[id] = build.engravings.includes(id)
+    for (const id of ids) {
+      checked[id] = build.engravings.includes(id)
+      mutated[id] = Boolean(build.mutations?.includes(id))
+    }
     const full = build.engravings.length >= ENGRAVING_SLOTS
     for (const [id, binding] of locks) binding.disabled = full && !checked[id]
+    for (const [id, binding] of mutationLocks) binding.disabled = full && !checked[id]
     gear.refresh()
     syncing = false
   }
@@ -101,13 +116,22 @@ export function createDebugPane(container: HTMLElement, config: GameConfig, prac
     if (syncing) return
     const remaining = equippedBuild.engravings.filter((id) => checked[id])
     const added = ids.filter((id) => checked[id] && !remaining.includes(id))
-    const build = normalizeBuild({ ...equippedBuild, ...equipped, engravings: [...remaining, ...added] })
+    const build = normalizeBuild({ ...equipped, engravings: [...remaining, ...added], mutations: ids.filter((id) => mutated[id]) })
     sync(build)
     practiceActions.changeBuild(build)
   }
   gear.addBinding(equipped, 'weapon', { label: '武器', options: labels(weapons) }).on('change', commit)
   gear.addBinding(equipped, 'spell', { label: '主动魔法', options: labels(spells) }).on('change', commit)
   const locks = ids.map((id) => [id, gear.addBinding(checked, id, { label: engravings[id].name }).on('change', commit)] as const)
+  const mutationGear = gear.addFolder({ title: '异化测试', expanded: false })
+  const mutationLocks = ids.map((id) => [
+    id,
+    mutationGear.addBinding(mutated, id, { label: mutations[id].name }).on('change', ({ value }) => {
+      if (syncing) return
+      if (value) checked[id] = true
+      commit()
+    }),
+  ] as const)
 
   const view = folder('画布与镜头')
   view.addBinding(config.arena, 'viewportWidth', { label: '画布基准', options: { '480×270': 480, '640×360': 640 } })
@@ -137,7 +161,7 @@ export function createDebugPane(container: HTMLElement, config: GameConfig, prac
   const etchings = folder('灵魂刻印数值')
   for (const id of ids) {
     numbers(etchings.addFolder({ title: engravings[id].name, expanded: false }), config.engravings[id])
-    numbers(etchings.addFolder({ title: `${engravings[id].name} · 异化`, expanded: false }), config.mutations[id])
+    numbers(etchings.addFolder({ title: mutations[id].name, expanded: false }), config.mutations[id])
   }
   numbers(folder('死亡印记曲线'), config.run)
 

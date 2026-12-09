@@ -1,4 +1,4 @@
-import { ENGRAVING_SLOTS, spells, weapons } from '../game/config/arsenal'
+import { ENGRAVING_SLOTS, engravings, mutations, spells, weapons } from '../game/config/arsenal'
 import { bossMoves } from '../game/config/boss'
 import { TICK_HZ } from '../game/config/combat'
 import type { GameConfig } from '../game/config/combat'
@@ -58,9 +58,13 @@ export function createHud(elements: {
       spell.dataset.element = state.build.spell
       slotItems.forEach((slot, index) => {
         const engraving = state.build.engravings[index]
+        const mutated = engraving && state.build.mutations?.includes(engraving)
         slot.classList.toggle('empty', !engraving)
-        slot.classList.toggle('mutated', Boolean(engraving && state.build.mutations?.includes(engraving)))
+        slot.classList.toggle('mutated', Boolean(mutated))
         setText(slot, engraving ? engravingName(engraving, state.build) : '空槽')
+        slot.title = engraving
+          ? mutated ? `${mutations[engraving].detail} 侵蚀代价 · ${mutations[engraving].cost}` : engravings[engraving].detail
+          : ''
       })
     }
     const activeMark = enemy.hp > 0 ? enemy.mark : null
@@ -100,9 +104,10 @@ export function createHud(elements: {
       setText(label, `${shown} / ${Number(max.toFixed(2))}`)
     })
 
-    setText(potions, `${player.potions} 口`)
+    const bloodContract = state.build.mutations?.includes('crimson')
+    setText(potions, bloodContract ? '已封禁' : `${player.potions} 口`)
     if (potionVials) {
-      const total = Math.max(config.potion.charges, player.potions)
+      const total = bloodContract ? 0 : Math.max(config.potion.charges, player.potions)
       if (shownPotions !== player.potions || shownMaxPotions !== total) {
         shownPotions = player.potions
         shownMaxPotions = total
@@ -111,7 +116,7 @@ export function createHud(elements: {
     }
 
     instant.hidden = player.instantFrames <= 0
-    if (!instant.hidden) setText(instant, `瞬时咏唱 ${seconds(player.instantFrames)} · E / Q`)
+    if (!instant.hidden) setText(instant, `瞬时咏唱 ${seconds(player.instantFrames)} · E / Q${bloodContract ? ' · 消耗生命' : ''}`)
 
     const action = enemy.action
     const phase = enemyPhases[action.phase]
@@ -139,7 +144,12 @@ export function createHud(elements: {
     else if (enemy.hp === 0) setText(status, '十二刻痕的魔女已击败')
     else if (action.phase === 'transition') setText(status, '十二刻痕的魔女进入第二阶段')
     else if (charging) setText(status, '蓄力就绪，松开左键出招')
-    else if (action.phase === 'vulnerable') setText(status, `敌人倒地易伤 ${seconds(config.enemy.vulnerableFrames - action.elapsed)} · ${config.enemy.vulnerability}× 伤害`)
+    else if (action.phase === 'vulnerable') {
+      const softLimit = Math.min(config.enemy.engravingBurstSoftRatio, config.enemy.engravingBurstLimitRatio)
+      const burstSoftened = state.build.engravings.length && (action.damageTaken ?? 0) >= config.enemy.maxHp * softLimit
+      const modifier = burstSoftened ? '连携追击伤害衰减' : `${config.enemy.vulnerability}× 伤害`
+      setText(status, `敌人倒地易伤 ${seconds(config.enemy.vulnerableFrames - action.elapsed)} · ${modifier}`)
+    }
     else if (state.notice) setText(status, state.notice.text)
     else if (config.debug.enemyPaused) setText(status, '首领 AI 已暂停')
     else setText(status, move ? `${phase} · ${move}` : '十二刻痕的魔女')
@@ -156,7 +166,7 @@ export function createHud(elements: {
           : kind === 'parry' && playerAction.weapon === 'staff' ? '屏障' : moveNames[kind]
         pose = `${title} ${phase} ${frame}/${phaseFrames(playerAction, config)} 帧`
         if (kind === 'attack' && playerAction.release === null && playerAction.phase === 'windup') {
-          pose = charging ? '蓄力就绪' : `普攻前摇 · 长按蓄力 ${frame}/${config.weapons[playerAction.weapon].charge.holdFrames} 帧`
+          pose = charging ? '蓄力就绪' : `普攻前摇 · 长按蓄力 ${frame}/${playerAction.holdFrames} 帧`
         }
         if (canCancelAttack(playerAction, config)) pose += ' · 可取消'
         if (dodgeInvulnerable(playerAction, config)) pose += perfectDodge(playerAction, config) ? ' · 无敌 / 精准窗' : ' · 无敌'
@@ -170,7 +180,10 @@ export function createHud(elements: {
       const queue = player.queued ? `\n缓冲 ${moveNames[player.queued.kind]} ${player.queued.frames} 帧` : ''
       const frozen = state.hitstop > 0 ? `\n顿帧 ${state.hitstop} 帧` : ''
       const cast = player.instantFrames > 0 ? `\n瞬时咏唱 ${player.instantFrames} 帧` : ''
-      setText(overlay, `玩家 ${pose}\n敌人 ${enemyLabel}${config.debug.enemyPaused ? '（暂停出招）' : ''}${queue}${frozen}${cast}`)
+      const dodgeLock = player.dodgeLockFrames > 0 ? `\n闪避冷却 ${player.dodgeLockFrames} 帧` : ''
+      const manaMark = player.manaMarkCooldown > 0 ? `\n聚魔挂印冷却 ${player.manaMarkCooldown} 帧` : ''
+      const quickCharge = player.quickChargeReady ? '\n碎甲 · 下次蓄力加速' : ''
+      setText(overlay, `玩家 ${pose}\n敌人 ${enemyLabel}${config.debug.enemyPaused ? '（暂停出招）' : ''}${queue}${frozen}${cast}${dodgeLock}${manaMark}${quickCharge}`)
     }
   }
 }

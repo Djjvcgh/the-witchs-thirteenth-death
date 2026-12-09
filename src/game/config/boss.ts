@@ -20,6 +20,7 @@ export function createBossConfig() {
     radius: 13, maxHp: 600, maxPosture: 160, idleFrames: 18, moveSpeed: 88, approachDistance: 46,
     postureRegenDelayFrames: 225, postureRegenPerSecond: 12,
     pressureDistance: 88, pressureIdleFrames: 32, parriedFrames: 42, vulnerableFrames: 140, vulnerability: 1.35,
+    engravingBurstSoftRatio: 0.30, engravingBurstLimitRatio: 0.45,
     near: { arc: 27, volley: 23, dash: 22, cleave: 16, chant: 12 },
     far: { arc: 0, volley: 47, dash: 47, cleave: 0, chant: 6 },
     phaseTwo: {
