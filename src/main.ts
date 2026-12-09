@@ -52,7 +52,7 @@ const exploration = createExploration({
   banner: element('room-banner'), prompt: element('world-prompt'), promptLabel: element('world-prompt-label'),
   notice: element('world-notice'), view: element('view-size'), resources: element('world-resources'),
   debug: element('world-debug'),
-}, createConfig(), renderer)
+}, createConfig(), renderer, sound)
 let run = new Run(config)
 let mode: 'title' | 'exploration' | 'practice' = 'title'
 let previousFrame: number | undefined
@@ -111,7 +111,7 @@ const selectBuild = bindBuildScreen(element<HTMLFormElement>('build-form'), conf
   showBattle()
 })
 
-const practiceElements = document.querySelectorAll<HTMLElement>('#reset, .build-hud, .hud, #status, #combat-debug, #controls .legend')
+const practiceElements = document.querySelectorAll<HTMLElement>('#reset, .build-hud, .hud:not(#world-resources), #status, #combat-debug')
 const explorationElements = ['world-resources', 'world-notice', 'world-debug', 'world-control'].map((id) => element(id))
 
 function showMode(next: 'exploration' | 'practice') {

@@ -1,6 +1,6 @@
 import type { RoomConfig, RoomDoor, RoomRect, ShortcutId } from '../config/world'
 import { clamp } from './geometry'
-import type { Vec2 } from './geometry'
+import type { Circle, Vec2 } from './geometry'
 
 const sides = ['north', 'south', 'west', 'east'] as const
 
@@ -43,7 +43,9 @@ export function isSafePosition(position: Vec2, radius: number, bounds: Vec2, wal
       && position.y > wall.y - radius && position.y < wall.y + wall.height + radius)
 }
 
-export function slideInRoom(position: Vec2, motion: Vec2, radius: number, bounds: Vec2, walls: readonly RoomRect[]): Vec2 {
+export function slideInRoom(
+  position: Vec2, motion: Vec2, radius: number, bounds: Vec2, walls: readonly RoomRect[], bodies: readonly Circle[] = [],
+): Vec2 {
   const next = { ...position }
   // Sweep one axis at a time so a dash can slide along the surface without skipping a thin wall.
   for (const axis of ['x', 'y'] as const) {
@@ -55,6 +57,15 @@ export function slideInRoom(position: Vec2, motion: Vec2, radius: number, bounds
       if (next[across] <= wall[across] - radius || next[across] >= wall[across] + acrossSize + radius) continue
       const near = wall[axis] - radius
       const far = wall[axis] + (axis === 'x' ? wall.width : wall.height) + radius
+      if (next[axis] <= near && target > near) target = near
+      if (next[axis] >= far && target < far) target = far
+    }
+    for (const body of bodies) {
+      const spanSquared = (radius + body.radius) ** 2 - (next[across] - body.center[across]) ** 2
+      if (spanSquared <= 0) continue
+      const span = Math.sqrt(spanSquared)
+      const near = body.center[axis] - span
+      const far = body.center[axis] + span
       if (next[axis] <= near && target > near) target = near
       if (next[axis] >= far && target < far) target = far
     }

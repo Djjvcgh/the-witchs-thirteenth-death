@@ -8,6 +8,7 @@ import type { GameConfig } from '../game/config/combat'
 import { MAX_DEATH_MARKS } from '../game/config/run'
 import { roomIds, rooms, worldRules } from '../game/config/world'
 import type { RoomId } from '../game/config/world'
+import type { RoomCombat } from '../game/core/room-combat'
 import { defaultBuild, normalizeBuild } from '../game/core/build'
 import type { Build } from '../game/core/build'
 
@@ -59,6 +60,13 @@ const tuningControls: Record<string, NumericControl> = {
   postureRegenDelayFrames: ['回架势延迟·帧', 0, 600], postureRegenPerSecond: ['每秒回架势', 0, 80, 0.5],
   knockbackFrames: ['击退持续·帧', 1, 36], shakeFrames: ['震屏持续·帧', 0, 60], flashFrames: ['高光持续·帧', 0, 60],
   noticeFrames: ['文字提示·帧', 1, 180], hitstopFrames: ['顿帧·帧', 0, 30], knockbackDistance: ['击退距离', 0, 60], shakePixels: ['震屏强度', 0, 12],
+  aggroRange: ['警戒距离', 24, 500], attackRange: ['攻击起手距离', 14, 280],
+  retreatRange: ['撤步触发距离', 0, 120], retreatSpeed: ['撤步速度', 0, 320],
+  retreatFrames: ['撤步持续·帧', 0, 70], retreatCooldownFrames: ['撤步冷却·帧', 0, 260],
+  strikes: ['连击次数', 1, 4], lungeSpeed: ['突刺速度', 0, 480], lungeFrames: ['突刺持续·帧', 0, 30],
+  projectileSpeed: ['魔弹速度', 0, 550], projectileRadius: ['魔弹半径', 0, 25], projectileRange: ['魔弹射程', 0, 550],
+  meleeGapFrames: ['近战起手间隔·帧', 1, 90], shockRadius: ['弹反震退半径', 0, 108],
+  shockFrames: ['震退硬直·帧', 0, 45], shockDistance: ['震退距离', 0, 48], respawnFrames: ['死亡定格·帧', 1, 180],
 }
 
 function numbers<T extends object>(folder: FolderApi, target: T, skip: readonly (keyof T)[] = []) {
@@ -196,15 +204,18 @@ export function createDebugPane(container: HTMLElement, config: GameConfig, prac
   }
 }
 
-export function createWorldDebugPane(container: HTMLElement, tuning: typeof worldRules, controls: {
-  shapes: boolean
+export function createWorldDebugPane(container: HTMLElement, tuning: typeof worldRules, config: GameConfig, combat: RoomCombat, controls: {
   teleport: (room: RoomId) => void
   setGrate: (open: boolean) => void
   clearSave: () => void
+  clearEnemies: () => void
+  respawnEnemies: () => void
+  weapon: keyof typeof weapons
+  changeWeapon: (weapon: keyof typeof weapons) => void
 }) {
-  const pane = new Pane({ title: 'M6 世界调试', container })
+  const pane = new Pane({ title: 'M7 世界调试', container })
   const world = pane.addFolder({ title: '箱庭调试', expanded: false })
-  world.addBinding(controls, 'shapes', { label: '墙体 / 门洞 / 交互范围' })
+  world.addBinding(config.debug, 'shapes', { label: '墙体 / 门洞 / 交互范围' })
   const gates = world.addFolder({ title: '铁栅捷径' })
   gates.addButton({ title: '解锁铁栅' }).on('click', () => controls.setGrate(true))
   gates.addButton({ title: '重置铁栅' }).on('click', () => controls.setGrate(false))
@@ -218,4 +229,20 @@ export function createWorldDebugPane(container: HTMLElement, tuning: typeof worl
   timing.addBinding(tuning, 'followRate', { label: '镜头跟随响应', min: 1, max: 25, step: 1 })
   timing.addBinding(tuning, 'interactionRadius', { label: '交互半径', min: 12, max: 96, step: 1 })
   timing.addBinding(tuning, 'noticeFrames', { label: '反馈持续帧数', min: 30, max: 300, step: 1 })
+
+  const battle = pane.addFolder({ title: '探索战斗', expanded: false })
+  battle.addBinding(config.debug, 'invincible', { label: '探索无敌' })
+  battle.addBinding(config.debug, 'enemyPaused', { label: '暂停敌人 AI' })
+  const weapon = battle.addBinding(controls, 'weapon', { label: '测试武器', options: labels(weapons) })
+  weapon.on('change', ({ value }) => controls.changeWeapon(value))
+  battle.addButton({ title: '清空当前房敌人' }).on('click', controls.clearEnemies)
+  battle.addButton({ title: '刷新当前房敌人' }).on('click', controls.respawnEnemies)
+  numbers(battle.addFolder({ title: '错峰、震退与重生', expanded: false }), combat.rules, ['maxEnemies'])
+  for (const tuning of Object.values(combat.tuning)) {
+    const enemy = battle.addFolder({ title: tuning.name, expanded: false })
+    numbers(enemy, tuning)
+    for (const move of tuning.attacks) numbers(enemy.addFolder({ title: move.name, expanded: false }), move)
+  }
+  numbers(battle.addFolder({ title: '十二刻痕的魔女', expanded: false }), config.enemy)
+  return () => weapon.refresh()
 }

@@ -1,12 +1,14 @@
 import type { GameConfig } from '../config/combat'
+import { createEnemyConfig, WORLD_COMBAT } from '../config/enemies'
 import { rooms, shortcuts, worldRules, WORLD_VIEW } from '../config/world'
-import type { InteractionPoint, RoomDoor, RoomId, RoomRect, ShortcutId } from '../config/world'
-import { createCombat, stepFreePlayer } from './combat'
+import type { BossEncounter, InteractionPoint, RoomDoor, RoomId, RoomRect, ShortcutId } from '../config/world'
+import { createCombat, stepCombat } from './combat'
 import type { CombatInput, CombatState } from './combat'
 import { STEP_SECONDS } from './fixed-step'
 import { clamp, distanceSquared } from './geometry'
 import type { Vec2 } from './geometry'
-import { isSafePosition, projectileBlocked, reachesDoor, roomSolids, slideInRoom } from './room-collision'
+import { doorRect, isSafePosition, reachesDoor, roomSolids } from './room-collision'
+import { RoomCombat } from './room-combat'
 import { newSave } from './save-data'
 import type { SaveData } from './save-data'
 
@@ -23,13 +25,21 @@ type Transition = {
 
 export class WorldState {
   readonly combat: CombatState
+  bossActive = false
+  bossVisible = false
   camera: Vec2 = { x: 0, y: 0 }
   solids: readonly RoomRect[] = []
   transition: Transition | null = null
   notice: { text: string; frames: number } | null = null
   private progress: SaveData
+  private bossIntro = 0
+  private bossIntroFrames = 1
+  private respawnRemaining = 0
 
-  constructor(private config: GameConfig, readonly tuning = { ...worldRules }, save = newSave()) {
+  constructor(
+    private config: GameConfig, readonly tuning = { ...worldRules }, save = newSave(),
+    readonly roomCombat = new RoomCombat(createEnemyConfig(), { ...WORLD_COMBAT }),
+  ) {
     this.progress = { ...save }
     this.combat = createCombat(config, {
       weapon: save.unlockedWeapons[0], spell: save.unlockedSpells[0], engravings: [],
@@ -40,19 +50,23 @@ export class WorldState {
   get roomId() { return this.progress.room }
   get room() { return rooms[this.roomId] }
   get position() { return this.combat.player.position }
+  get enemies() { return this.roomCombat.enemies }
+  get respawning() { return this.respawnRemaining > 0 }
   get openShortcuts() { return this.progress.openShortcuts }
   get fade() {
+    if (this.bossIntro > 0) return this.bossIntro / this.bossIntroFrames
     if (!this.transition) return 0
     const ratio = this.transition.remaining / this.transition.frames
     return this.transition.phase === 'out' ? 1 - ratio : ratio
   }
 
   get nearest(): InteractionPoint | undefined {
-    if (this.transition) return undefined
+    if (this.transition || this.bossActive || this.respawning) return undefined
     let best = Infinity
     let nearest: InteractionPoint | undefined
     for (const point of this.room.points) {
       if (point.kind === 'shortcut_gate' && this.isOpen(point.shortcut)) continue
+      if (point.kind === 'boss_gate' && this.room.boss && this.progress.defeatedEnemies.includes(this.room.boss.id)) continue
       const distance = distanceSquared(this.position, point.position)
       if (distance >= best || distance > (point.radius ?? this.tuning.interactionRadius) ** 2) continue
       nearest = point
@@ -62,11 +76,20 @@ export class WorldState {
   }
 
   saveData(): SaveData {
+    if (this.respawning) {
+      const { room, point } = this.checkpoint()
+      return { ...this.progress, room, position: { ...point.position } }
+    }
+    if (this.bossActive) return { ...this.progress, position: { ...this.room.points.find(({ kind }) => kind === 'boss_gate')!.position } }
     return { ...this.progress, position: { ...this.position } }
   }
 
   isOpen(shortcut: ShortcutId): boolean {
     return this.openShortcuts.includes(shortcut)
+  }
+
+  hasDefeated(id: string): boolean {
+    return this.progress.defeatedEnemies.includes(id)
   }
 
   setShortcut(shortcut: ShortcutId, open: boolean): boolean {
@@ -84,46 +107,80 @@ export class WorldState {
   teleport(room: RoomId): void {
     this.transition = null
     this.notice = null
+    if (this.respawning) this.restorePlayer()
     this.enter(room, rooms[room].spawn)
+  }
+
+  clearRoomEnemies(): void {
+    if (this.bossActive) {
+      const gate = this.room.points.find(({ kind }) => kind === 'boss_gate')
+      this.leaveBoss()
+      if (gate) this.place(gate.position, 0)
+    }
+    this.roomCombat.populate([], [])
+    this.clearAttacks()
+  }
+
+  refreshRoomEnemies(): void {
+    if (this.bossActive && this.room.boss) this.startBoss(this.room.boss)
+    else {
+      this.clearAttacks()
+      this.roomCombat.populate(this.room.enemies ?? [], this.progress.defeatedEnemies)
+    }
   }
 
   // Returns true when a room entry or interaction changes persistent progress.
   step(input: WorldInput): boolean {
+    this.combat.events.length = 0
     if (this.notice && --this.notice.frames <= 0) this.notice = null
+    if (this.respawnRemaining > 0) return --this.respawnRemaining === 0 && this.respawn()
     if (this.transition) return this.advanceTransition()
-    let doorway: RoomDoor | undefined
-    const radius = this.config.player.radius
-    const bounds = this.room.size
-    stepFreePlayer(this.combat, input, this.config, (position, motion) => {
-      const next = slideInRoom(position, motion, radius, bounds, this.solids)
-      doorway = this.room.doors.find((door) => (!door.shortcut || this.isOpen(door.shortcut))
-        && reachesDoor(next, motion, radius, bounds, door))
-      return next
-    }, (start, end, size) => projectileBlocked(start, end, size, bounds, this.solids))
+    if (this.bossActive) return this.stepBoss(input, this.room.boss!)
+    const motion = this.roomCombat.step(this.combat, input, this.config, { bounds: this.room.size, walls: this.solids })
+    let changed = false
+    for (const enemy of this.enemies) {
+      if (enemy.hp === 0 && enemy.permanent && this.recordDefeat(enemy.id)) {
+        this.showNotice(`已击败${enemy.tuning.name} · 可以安全拉闸`)
+        changed = true
+      }
+    }
+    if (this.combat.player.hp === 0) return this.startRespawn()
+    if (!motion) return changed
+    const boss = this.room.boss
+    if (boss && this.position.x >= boss.chamberLeft + this.config.player.radius && !this.progress.defeatedEnemies.includes(boss.id)) {
+      return this.startBoss(boss)
+    }
+    const doorway = this.room.doors.find((door) => (!door.shortcut || this.isOpen(door.shortcut))
+      && reachesDoor(this.position, motion, this.config.player.radius, this.room.size, door))
     if (doorway) {
       const frames = Math.max(1, Math.round(this.tuning.transitionFrames))
       this.transition = { phase: 'out', door: doorway, frames, remaining: frames }
     }
     this.follow(1 - Math.exp(-this.tuning.followRate * STEP_SECONDS))
-    return input.interact ? this.interact() : false
+    return (input.interact && this.interact()) || changed
   }
 
   private interact(): boolean {
     const point = this.nearest
     if (!point) return false
-    this.notice = { text: point.feedback, frames: this.tuning.noticeFrames }
+    this.showNotice(point.feedback)
     switch (point.kind) {
       case 'shortcut_lever': {
-        const { openingRoom, leverId } = shortcuts[point.shortcut]
+        const { openingRoom, leverId, guardId } = shortcuts[point.shortcut]
+        if (!this.isOpen(point.shortcut) && !this.progress.defeatedEnemies.includes(guardId)) {
+          this.showNotice('铁栅拉闸由断印守卫看守')
+          return false
+        }
         return this.roomId === openingRoom && point.id === leverId && this.setShortcut(point.shortcut, true)
       }
       case 'sanctuary':
       case 'altar':
         this.progress.lastRestId = point.id
+        this.restorePlayer()
+        this.refreshRoomEnemies()
         return true
       case 'boss_gate':
-        this.place(point.arrival, 0)
-        return true
+        return this.room.boss ? this.startBoss(this.room.boss) : false
       default:
         return false
     }
@@ -147,12 +204,18 @@ export class WorldState {
 
   private enter(room: RoomId, position: Vec2, facing = 0): void {
     this.progress.room = room
-    this.refreshSolids()
+    this.leaveBoss()
     this.place(position, facing)
+    this.refreshRoomEnemies()
   }
 
   private refreshSolids(): void {
-    this.solids = roomSolids(this.room, this.openShortcuts, this.tuning.wallThickness)
+    const solids = roomSolids(this.room, this.openShortcuts, this.tuning.wallThickness)
+    if (this.bossActive) {
+      if (this.room.boss) solids.push(this.room.boss.gate)
+      for (const door of this.room.doors) solids.push(doorRect(this.room.size, door, this.tuning.wallThickness))
+    }
+    this.solids = solids
   }
 
   private safe(position: Vec2): boolean {
@@ -160,14 +223,101 @@ export class WorldState {
   }
 
   private place(position: Vec2, facing: number): void {
-    const { player, projectiles } = this.combat
+    const { player } = this.combat
     player.position = { ...(this.safe(position) ? position : this.room.spawn) }
     player.facing = facing
+    this.clearAttacks()
+    this.follow(1)
+  }
+
+  private clearAttacks(): void {
+    const { player } = this.combat
+    player.impulse = null
     player.action = null
     player.queued = null
-    projectiles.length = 0
+    player.parryProtectionFrames = 0
+    this.combat.projectiles.length = 0
+    this.combat.threats.length = 0
+    this.combat.delayed.length = 0
+    this.combat.hitstop = 0
     this.combat.notice = null
-    this.follow(1)
+  }
+
+  private startBoss(boss: BossEncounter): boolean {
+    this.bossActive = true
+    this.bossVisible = true
+    this.bossIntroFrames = Math.max(1, this.tuning.transitionFrames)
+    this.bossIntro = this.bossIntroFrames
+    this.combat.enemy = createCombat(this.config, this.combat.build).enemy
+    this.combat.enemy.position = { ...boss.position }
+    this.refreshSolids()
+    this.place(boss.entrance, 0)
+    this.showNotice('十二刻痕的魔女 · 首领战开始')
+    return true
+  }
+
+  private stepBoss(input: WorldInput, boss: BossEncounter): boolean {
+    if (this.bossIntro > 0) {
+      this.bossIntro--
+      return false
+    }
+    const thickness = this.tuning.wallThickness
+    stepCombat(this.combat, input, this.config, {
+      min: { x: boss.chamberLeft, y: thickness },
+      max: { x: this.room.size.x - thickness, y: this.room.size.y - thickness },
+    })
+    this.follow(1 - Math.exp(-this.tuning.followRate * STEP_SECONDS))
+    if (this.combat.player.hp === 0) return this.startRespawn()
+    if (this.combat.enemy.hp > 0) return false
+    this.bossActive = false
+    this.refreshSolids()
+    this.showNotice('已击败十二刻痕的魔女 · 圣坛大门已开启')
+    return this.recordDefeat(boss.id)
+  }
+
+  private leaveBoss(): void {
+    this.bossActive = false
+    this.bossVisible = false
+    this.bossIntro = 0
+    this.refreshSolids()
+  }
+
+  private recordDefeat(id: string): boolean {
+    if (this.progress.defeatedEnemies.includes(id)) return false
+    this.progress.defeatedEnemies = [...this.progress.defeatedEnemies, id]
+    return true
+  }
+
+  private checkpoint(): { room: RoomId; point: InteractionPoint } {
+    for (const room of Object.keys(rooms) as RoomId[]) {
+      const point = rooms[room].points.find(({ id }) => id === this.progress.lastRestId)
+      if (point) return { room, point }
+    }
+    return { room: 'R1', point: rooms.R1.points[0] }
+  }
+
+  private showNotice(text: string, frames = this.tuning.noticeFrames): void {
+    this.notice = { text, frames }
+  }
+
+  private startRespawn(): boolean {
+    this.clearAttacks()
+    this.respawnRemaining = Math.max(1, this.roomCombat.rules.respawnFrames)
+    this.showNotice('生命耗尽 · 即将返回上次休息处', this.respawnRemaining)
+    return true
+  }
+
+  private restorePlayer(): void {
+    this.respawnRemaining = 0
+    this.combat.player = createCombat(this.config, this.combat.build).player
+  }
+
+  private respawn(): boolean {
+    const { room, point } = this.checkpoint()
+    this.restorePlayer()
+    this.enter(room, point.position)
+    this.showNotice(`已重生 · ${point.name}`)
+    return true
   }
 
   private follow(weight: number): void {

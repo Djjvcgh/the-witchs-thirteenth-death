@@ -1,4 +1,5 @@
 import type { Vec2 } from '../core/geometry'
+import type { EnemyKind } from './enemies'
 
 export const WORLD_VIEW = { x: 480, y: 270 }
 export const START_ROOM = 'R1'
@@ -36,8 +37,23 @@ interface Point {
 export type InteractionPoint = Point & (
   | { kind: 'sanctuary' | 'altar' | 'pickup' | 'memory' | 'ferry_stele' }
   | { kind: 'shortcut_lever' | 'shortcut_gate'; shortcut: ShortcutId }
-  | { kind: 'boss_gate'; arrival: Vec2 }
+  | { kind: 'boss_gate' }
 )
+
+export interface EnemySpawn {
+  id: string
+  kind: EnemyKind
+  position: Vec2
+  permanent?: boolean
+}
+
+export interface BossEncounter {
+  id: string
+  entrance: Vec2
+  position: Vec2
+  chamberLeft: number
+  gate: RoomRect
+}
 
 export interface RoomConfig {
   name: string
@@ -46,6 +62,8 @@ export interface RoomConfig {
   walls: readonly RoomRect[]
   doors: readonly RoomDoor[]
   points: readonly InteractionPoint[]
+  enemies?: readonly EnemySpawn[]
+  boss?: BossEncounter
   hazards?: readonly RoomRect[]
 }
 
@@ -59,8 +77,8 @@ export const worldRules = {
 }
 
 export const shortcuts = {
-  'chapel-grate': { openingRoom: 'R4', leverId: 'chapel-lever' },
-} as const satisfies Record<ShortcutId, { openingRoom: RoomId; leverId: string }>
+  'chapel-grate': { openingRoom: 'R4', leverId: 'chapel-lever', guardId: 'chapel-warden' },
+} as const satisfies Record<ShortcutId, { openingRoom: RoomId; leverId: string; guardId: string }>
 
 export const rooms: Record<RoomId, RoomConfig> = {
   R0: {
@@ -94,6 +112,10 @@ export const rooms: Record<RoomId, RoomConfig> = {
   },
   R2: {
     name: '坍塌月光回廊', size: { x: 720, y: 360 }, spawn: { x: 240, y: 312 },
+    enemies: [
+      { id: 'gallery-knight', kind: 'acolyte_knight', position: { x: 240, y: 234 } },
+      { id: 'gallery-mage', kind: 'candle_mage', position: { x: 292, y: 205 } },
+    ],
     walls: [
       { x: 72, y: 116, width: 103, height: 42 },
       { x: 310, y: 116, width: 208, height: 38 },
@@ -111,6 +133,11 @@ export const rooms: Record<RoomId, RoomConfig> = {
   },
   R3: {
     name: '钟楼前庭', size: { x: 640, y: 360 }, spawn: { x: 320, y: 312 },
+    enemies: [
+      { id: 'courtyard-knight-west', kind: 'acolyte_knight', position: { x: 247, y: 210 } },
+      { id: 'courtyard-knight-east', kind: 'acolyte_knight', position: { x: 395, y: 210 } },
+      { id: 'courtyard-mage', kind: 'candle_mage', position: { x: 344, y: 141 } },
+    ],
     walls: [
       { x: 228, y: 52, width: 184, height: 65 },
       { x: 120, y: 234, width: 105, height: 40 },
@@ -127,6 +154,7 @@ export const rooms: Record<RoomId, RoomConfig> = {
   },
   R4: {
     name: '浸水礼拜堂', size: { x: 640, y: 360 }, spawn: { x: 592, y: 176 },
+    enemies: [{ id: 'chapel-warden', kind: 'seal_warden', position: { x: 511, y: 181 }, permanent: true }],
     walls: [
       { x: 178, y: 72, width: 286, height: 48 },
       { x: 178, y: 235, width: 286, height: 56 },
@@ -134,15 +162,19 @@ export const rooms: Record<RoomId, RoomConfig> = {
     ],
     doors: [
       { id: 'courtyard-chapel', side: 'east', center: 176, width: 64, destination: 'R3', arrival: { x: 592, y: 176 } },
-      { id: 'chapel-sanctuary', side: 'west', center: 176, width: 60, destination: 'R1', arrival: { x: 48, y: 176 }, shortcut: 'chapel-grate' },
+      { id: 'chapel-sanctuary', side: 'south', center: 522, width: 60, destination: 'R1', arrival: { x: 522, y: 312 }, shortcut: 'chapel-grate' },
     ],
     points: [
-      { id: 'chapel-lever', kind: 'shortcut_lever', name: '铁栅拉闸', position: { x: 57, y: 176 }, feedback: '已开启铁栅捷径 · 可往返安魂圣所', shortcut: 'chapel-grate' },
+      { id: 'chapel-lever', kind: 'shortcut_lever', name: '铁栅拉闸', position: { x: 522, y: 313 }, feedback: '已开启铁栅捷径 · 可往返安魂圣所', shortcut: 'chapel-grate' },
       { id: 'chapel-relic', kind: 'pickup', name: '礼拜堂遗物', position: { x: 320, y: 212 }, feedback: '礼拜堂遗物 · 白盒占位' },
     ],
   },
   R5: {
     name: '裂隙长阶', size: { x: 720, y: 420 }, spawn: { x: 48, y: 222 },
+    enemies: [
+      { id: 'stairs-knight', kind: 'acolyte_knight', position: { x: 473, y: 198 } },
+      { id: 'stairs-mage', kind: 'candle_mage', position: { x: 594, y: 175 } },
+    ],
     walls: [
       { x: 124, y: 50, width: 150, height: 82 },
       { x: 103, y: 284, width: 212, height: 56 },
@@ -159,17 +191,21 @@ export const rooms: Record<RoomId, RoomConfig> = {
   },
   R6: {
     name: '十二刻痕圣坛', size: { x: 960, y: 540 }, spawn: { x: 48, y: 270 },
+    boss: {
+      id: 'witch-of-twelve-scars', entrance: { x: 426, y: 270 }, position: { x: 620, y: 270 },
+      chamberLeft: 389, gate: { x: 365, y: 225, width: 24, height: 90 },
+    },
     walls: [
       { x: 145, y: 156, width: 124, height: 46 },
       { x: 145, y: 338, width: 124, height: 46 },
-      { x: 716, y: 112, width: 28, height: 113 },
-      { x: 716, y: 315, width: 28, height: 113 },
+      { x: 365, y: 16, width: 24, height: 209 },
+      { x: 365, y: 315, width: 24, height: 209 },
     ],
     doors: [
       { id: 'stairs-altar', side: 'west', center: 270, width: 64, destination: 'R5', arrival: { x: 48, y: 270 } },
     ],
     points: [
-      { id: 'boss-gate-preview', kind: 'boss_gate', name: '首领门 · 进入演示区', position: { x: 690, y: 270 }, arrival: { x: 798, y: 270 }, feedback: '已进入首领门后的白盒演示区' },
+      { id: 'boss-gate', kind: 'boss_gate', name: '开启首领门', position: { x: 350, y: 270 }, feedback: '十二刻痕的魔女 · 首领战开始' },
     ],
   },
 }

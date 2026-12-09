@@ -3,6 +3,7 @@ import type { SpellId } from '../config/arsenal'
 import { bossMoves, phaseTwoAttacks } from '../config/boss'
 import type { BossMove } from '../config/boss'
 import type { GameConfig } from '../config/combat'
+import type { EnemyTuning } from '../config/enemies'
 import { bossArea, phaseTwoThreshold, recoverBossPosture, stepBoss, threatArea } from './boss'
 import type { BossAction, BossThreat } from './boss'
 import { crimsonBerserk, defaultBuild, normalizeBuild, spellCost } from './build'
@@ -55,19 +56,25 @@ interface Player extends Body {
 }
 
 export interface CombatEvent {
-  kind: keyof GameConfig['impact'] | SynergyEffect
+  kind: keyof GameConfig['impact'] | SynergyEffect | 'parryShock'
   target: 'player' | 'enemy'
   position: Vec2
   radius?: number
   from?: Vec2
+  enemyId?: string
+}
+
+export type CombatTarget = Body & {
+  hp: number; posture: number; postureRegenDelay: number; action: BossAction
+  mark: { spell: SpellId; remaining: number } | null
+  stage?: 1 | 2
+  tuning?: EnemyTuning
+  id?: string
 }
 
 export interface CombatState {
   player: Player
-  enemy: Body & {
-    hp: number; posture: number; postureRegenDelay: number; action: BossAction
-    stage: 1 | 2; rng: number; mark: { spell: SpellId; remaining: number } | null
-  }
+  enemy: CombatTarget & { stage: 1 | 2; rng: number }
   build: Build
   deathMarks: number
   projectiles: Projectile[]
@@ -179,13 +186,15 @@ export function playerSector(player: Player, params: { radius: number; angleDegr
   return { center: player.position, facing, radius: params.radius, angleDegrees: params.angleDegrees }
 }
 
-function contain(position: Vec2, bounds: Vec2, radius: number): Vec2 {
-  const x = clamp(position.x, radius, bounds.x - radius)
-  const y = clamp(position.y, radius, bounds.y - radius)
+const ORIGIN = { x: 0, y: 0 }
+
+function contain(position: Vec2, bounds: Vec2, radius: number, min = ORIGIN): Vec2 {
+  const x = clamp(position.x, min.x + radius, bounds.x - radius)
+  const y = clamp(position.y, min.y + radius, bounds.y - radius)
   return x === position.x && y === position.y ? position : { x, y }
 }
 
-function moveBody(body: Body, motion: Vec2, bounds: Vec2, radius: number, other: Circle, applyImpulse = true): void {
+function moveBody(body: Body, motion: Vec2, bounds: Vec2, radius: number, other: Circle, applyImpulse = true, min = ORIGIN): void {
   const delta = applyImpulse ? body.impulse?.velocity : undefined
   if (applyImpulse && body.impulse && --body.impulse.remaining === 0) body.impulse = null
   const x = motion.x + (delta?.x ?? 0)
@@ -194,7 +203,7 @@ function moveBody(body: Body, motion: Vec2, bounds: Vec2, radius: number, other:
 
   // Resolve each axis so movement can slide along the other body and arena walls.
   const accept = (candidate: Vec2) => {
-    const position = contain(candidate, bounds, radius)
+    const position = contain(candidate, bounds, radius, min)
     const closestAllowed = Math.min((radius + other.radius) ** 2, distanceSquared(body.position, other.center))
     if (distanceSquared(position, other.center) >= closestAllowed) body.position = position
   }
@@ -368,7 +377,7 @@ function startQueuedAction(state: CombatState, input: CombatInput, config: GameC
   }
 }
 
-function resolvePlayerAction(state: CombatState, config: GameConfig, target = true): void {
+export function resolvePlayerAction(state: CombatState, config: GameConfig, melee?: (area: Sector, damage: number) => boolean): void {
   const { player, enemy } = state
   const action = player.action
   if (action?.phase !== 'active' || action.resolved || action.kind === 'dodge' || action.kind === 'parry') return
@@ -398,7 +407,9 @@ function resolvePlayerAction(state: CombatState, config: GameConfig, target = tr
   if (action.kind === 'attack' && action.weapon === 'sword') {
     const tuning = config.weapons.sword.attack
     const area = playerSector(player, tuning, action.facing)
-    if (target && sectorOverlapsCircle(area, { center: enemy.position, radius: config.enemy.radius })) {
+    if (melee) {
+      action.resolved = melee(area, tuning.damage)
+    } else if (sectorOverlapsCircle(area, { center: enemy.position, radius: config.enemy.radius })) {
       action.resolved = true
       weaponHit(state, config, 'sword', tuning.damage, { kind: 'attack' })
     }
@@ -415,18 +426,28 @@ function resolvePlayerAction(state: CombatState, config: GameConfig, target = tr
 }
 
 function receiveAttack(state: CombatState, config: GameConfig, move: BossMove | 'shadow', source: Vec2, shot?: Projectile): void {
-  const { player, enemy } = state
-  const action = player.action
   const attack = move === 'shadow' ? phaseTwoAttacks.shadow : bossMoves[move]
+  const damage = shot?.damage ?? (move === 'shadow' ? config.enemy.phaseTwo.shadow.damage : config.enemy.moves[move].damage)
+  defendAttack(state, config, { ...attack, damage, source, shot }, state.enemy)
+}
+
+export function defendAttack(
+  state: CombatState, config: GameConfig,
+  attack: { signal: 'blue' | 'red'; name: string; damage: number; source: Vec2; shot?: Projectile },
+  enemy: CombatTarget,
+): boolean {
+  const { player } = state
+  const { source, shot } = attack
+  const action = player.action
   if (action?.kind === 'dodge' && dodgeInvulnerable(action, config)) {
     if (!action.resolved && perfectDodge(action, config)) {
       action.resolved = true
       player.mp = Math.min(config.player.maxMp, player.mp + config.dodge.mpGain)
       player.instantFrames = config.magic.instantFrames
-      impact(state, config, 'dodge', 'player')
-      defenseSynergy(state, config, 'dodge')
+      impact(state, config, 'dodge', 'player', true, enemy)
+      defenseSynergy(state, config, 'dodge', false, enemy)
     }
-    return
+    return false
   }
 
   if (attack.signal === 'blue' && action?.kind === 'parry' && !action.resolved && perfectParry(action, config)) {
@@ -445,7 +466,7 @@ function receiveAttack(state: CombatState, config: GameConfig, move: BossMove | 
       player.mp = Math.min(config.player.maxMp, player.mp + gain)
       player.instantFrames = config.magic.instantFrames
       if (!shot && enemy.action.phase !== 'vulnerable') enemy.action = { phase: 'parried', elapsed: 0 }
-      impact(state, config, 'parry', 'enemy', !shot)
+      impact(state, config, 'parry', 'enemy', !shot, enemy)
       if (shot && action.weapon === 'staff') {
         const staff = config.weapons.staff.parry
         const origin = source
@@ -454,25 +475,25 @@ function receiveAttack(state: CombatState, config: GameConfig, move: BossMove | 
           radius: shot.radius, range: staff.reflectionRange, speed: staff.reflectionSpeed, damage: staff.reflectionDamage,
         }, { kind: 'reflected', postureDamage: staff.reflectionPosture }))
       }
-      const extraPosture = defenseSynergy(state, config, 'parry', Boolean(shot))
+      const extraPosture = defenseSynergy(state, config, 'parry', Boolean(shot), enemy)
       const posture = shot ? tuning.projectilePostureDamage : tuning.postureDamage
-      damagePosture(state, posture + extraPosture, config)
-      return
+      damagePosture(state, posture + extraPosture, config, enemy)
+      return true
     }
   }
 
-  const damage = shot?.damage ?? (move === 'shadow' ? config.enemy.phaseTwo.shadow.damage : config.enemy.moves[move].damage)
-  hurtPlayer(state, config, damage, attack.name)
+  hurtPlayer(state, config, attack.damage, attack.name, enemy)
+  return false
 }
 
-function hurtPlayer(state: CombatState, config: GameConfig, damage: number, attackName: string): void {
+function hurtPlayer(state: CombatState, config: GameConfig, damage: number, attackName: string, enemy: CombatTarget = state.enemy): void {
   const { player } = state
   if (config.debug.invincible || player.parryProtectionFrames > 0 || damage === 0) return
   const action = player.action
   const charging = action?.kind === 'charge' || (action?.kind === 'attack' && action.phase === 'windup' && action.release !== 'attack')
   const scale = charging && state.build.mutations?.includes('sunder') ? config.mutations.sunder.incomingDamageScale : 1
   player.hp = Math.max(0, player.hp - damage * scale)
-  impact(state, config, 'received', 'player')
+  impact(state, config, 'received', 'player', true, enemy)
   if (player.action?.kind === 'potion' && player.action.phase === 'windup') {
     player.action = null
     player.queued = null
@@ -522,7 +543,7 @@ function tickBossThreats(state: CombatState, config: GameConfig): void {
   })
 }
 
-function tickProjectiles(state: CombatState, config: GameConfig, bounds: Vec2): void {
+function tickProjectiles(state: CombatState, config: GameConfig, bounds: Vec2, min: Vec2): void {
   const flying = state.projectiles
   state.projectiles = []
   for (const shot of flying) {
@@ -557,7 +578,7 @@ function tickProjectiles(state: CombatState, config: GameConfig, bounds: Vec2): 
       if (!(shot.kind === 'weapon' && shot.weapon === 'staff' && shot.action === 'charge')) continue
       shot.contacted = true
     }
-    if (remaining === 0 || end.x < 0 || end.x > bounds.x || end.y < 0 || end.y > bounds.y) {
+    if (remaining === 0 || end.x < min.x || end.x > bounds.x || end.y < min.y || end.y > bounds.y) {
       const { player } = state
       const protectedPlayer = config.debug.invincible || player.parryProtectionFrames > 0 || dodgeInvulnerable(player.action, config)
       if (shot.kind === 'spell' && shot.backlashDamage > 0 && !protectedPlayer) {
@@ -599,33 +620,27 @@ function preparePlayer(state: CombatState, input: CombatInput, config: GameConfi
   startQueuedAction(state, input, config)
 }
 
-function finishPlayerFrame(player: Player): void {
+export function finishPlayerFrame(player: Player): void {
   if (player.action) player.action.frame++
   if (player.parryProtectionFrames > 0) player.parryProtectionFrames--
 }
 
-export function stepFreePlayer(
-  state: CombatState, input: CombatInput, config: GameConfig,
-  move: (position: Vec2, motion: Vec2) => Vec2,
-  blocksProjectile: (start: Vec2, end: Vec2, radius: number) => boolean,
-): void {
+export function beginRoomPlayerFrame(state: CombatState, input: CombatInput, config: GameConfig): Vec2 | undefined {
   const { player } = state
+  state.events.length = 0
   captureInput(player, input, config)
+  if (state.hitstop > 0) {
+    state.hitstop--
+    return undefined
+  }
   preparePlayer(state, input, config)
-  player.position = move(player.position, playerMotion(player, input.move, config))
   if (player.instantFrames > 0) player.instantFrames--
-  resolvePlayerAction(state, config, false)
-  state.projectiles = state.projectiles.filter((shot) => {
-    const { end, remaining } = advanceProjectile(shot)
-    if (remaining === 0 || blocksProjectile(shot.position, end, shot.radius)) return false
-    shot.position = end
-    shot.remaining = remaining
-    return true
-  })
-  finishPlayerFrame(player)
+  return playerMotion(player, input.move, config)
 }
 
-export function stepCombat(state: CombatState, input: CombatInput, config: GameConfig): void {
+export function stepCombat(
+  state: CombatState, input: CombatInput, config: GameConfig, space?: { min: Vec2; max: Vec2 },
+): void {
   const { player, enemy } = state
   state.events.length = 0
   if (player.hp === 0 || enemy.hp === 0) return endCombat(state)
@@ -637,15 +652,16 @@ export function stepCombat(state: CombatState, input: CombatInput, config: GameC
     return
   }
 
-  const bounds = arenaSize(config)
+  const bounds = space?.max ?? arenaSize(config)
+  const min = space?.min ?? ORIGIN
   enemy.hp = Math.min(enemy.hp, config.enemy.maxHp)
   enemy.posture = Math.min(enemy.posture, config.enemy.maxPosture)
-  player.position = contain(player.position, bounds, config.player.radius)
-  enemy.position = contain(enemy.position, bounds, config.enemy.radius)
+  player.position = contain(player.position, bounds, config.player.radius, min)
+  enemy.position = contain(enemy.position, bounds, config.enemy.radius, min)
   preparePlayer(state, input, config)
   const beforeMove = player.position
-  moveBody(player, playerMotion(player, input.move, config), bounds, config.player.radius, { center: enemy.position, radius: config.enemy.radius })
-  moveBody(enemy, { x: 0, y: 0 }, bounds, config.enemy.radius, { center: player.position, radius: config.player.radius })
+  moveBody(player, playerMotion(player, input.move, config), bounds, config.player.radius, { center: enemy.position, radius: config.enemy.radius }, true, min)
+  moveBody(enemy, ORIGIN, bounds, config.enemy.radius, { center: player.position, radius: config.player.radius }, true, min)
 
   if (player.instantFrames > 0) player.instantFrames--
   if (enemy.mark && --enemy.mark.remaining <= 0) enemy.mark = null
@@ -660,14 +676,14 @@ export function stepCombat(state: CombatState, input: CombatInput, config: GameC
     const frostScale = enemy.mark?.spell === 'frost' ? config.spells.frost.slowScale : 1
     const step = { x: player.position.x - beforeMove.x, y: player.position.y - beforeMove.y }
     stepBoss(enemy, { position: player.position, step }, frostScale, config, (delta) => {
-      moveBody(enemy, delta, bounds, config.enemy.radius, { center: player.position, radius: config.player.radius }, false)
+      moveBody(enemy, delta, bounds, config.enemy.radius, { center: player.position, radius: config.player.radius }, false, min)
     }, (move, facing) => fireBossMove(state, config, move, facing))
     if (enemy.stage === 2 && enemyAction.phase === 'impact' && enemy.action.phase === 'recovery'
       && (enemyAction.move === 'arc' || enemyAction.move === 'dash')) {
       state.threats.push({ kind: 'shadow', position: enemy.position, facing: enemyAction.facing, remaining: config.enemy.phaseTwo.shadow.delayFrames })
     }
   }
-  tickProjectiles(state, config, bounds)
+  tickProjectiles(state, config, bounds, min)
   if (player.hp === 0 || enemy.hp === 0) return endCombat(state)
   enterBossPhaseTwo(state, config)
   finishPlayerFrame(player)

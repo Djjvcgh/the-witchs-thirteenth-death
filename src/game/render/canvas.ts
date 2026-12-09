@@ -26,6 +26,7 @@ import type { FlashEvent } from './vfx'
 import { WORLD_VIEW } from '../config/world'
 import type { WorldState } from '../core/world-state'
 import { drawWorldDebug, drawWorldLayout } from './world'
+import { drawRoomEnemy, drawRoomTelegraph } from './room-enemy'
 
 function drawBossElementalAura(
   ctx: CanvasRenderingContext2D,
@@ -160,6 +161,7 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
   if (!context) throw new Error('浏览器无法初始化 Canvas 2D')
   const ctx = context
   const arena = new GothicArenaRenderer()
+  const chamber = new GothicArenaRenderer()
   const particles = new ParticlePool()
   const bank = getSpriteBank()
 
@@ -175,6 +177,7 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
   let prevEnemyPhase = 'idle'
   let prevEnemyStage: 1 | 2 = 1
   let lastWorldPosition: Vec2 | undefined
+  let worldFlashes: FlashEvent[] = []
 
   function resize() {
     scale = Math.max(1, Math.floor(Math.min(stage.clientWidth / canvas.width, stage.clientHeight / canvas.height)))
@@ -189,8 +192,24 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
   resize()
   new ResizeObserver(resize).observe(stage)
 
+  function drawRoom(world: WorldState, bossStage: 1 | 2) {
+    const boss = world.room.boss
+    drawWorldLayout(ctx, world, boss && (() => {
+      ctx.save()
+      ctx.translate(boss.chamberLeft, 0)
+      chamber.draw(ctx, { x: world.room.size.x - boss.chamberLeft, y: world.room.size.y }, clock, bossStage)
+      ctx.restore()
+    }))
+  }
+
+  function drawFade(world: WorldState) {
+    if (world.fade <= 0) return
+    ctx.fillStyle = `rgba(8, 6, 13, ${world.fade})`
+    ctx.fillRect(0, 0, WORLD_VIEW.x, WORLD_VIEW.y)
+  }
+
   return {
-    draw(state: CombatState, config: GameConfig, events: readonly CombatEvent[], elapsed: number, snapCamera = false): void {
+    draw(state: CombatState, config: GameConfig, events: readonly CombatEvent[], elapsed: number, snapCamera = false, world?: WorldState): void {
       const safeElapsed = Math.min(Math.max(elapsed, 0), 0.1)
       const elapsedFrames = safeElapsed * TICK_HZ
       clock += safeElapsed
@@ -246,7 +265,7 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
 
       particles.update(elapsedFrames, state.player.position)
 
-      const view = viewportSize(config)
+      const view = world ? WORLD_VIEW : viewportSize(config)
       const viewChanged = canvas.width !== view.x || canvas.height !== view.y
       if (viewChanged) {
         canvas.width = view.x
@@ -255,7 +274,7 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
       if (viewChanged || snapCamera) resize()
       ctx.imageSmoothingEnabled = false
 
-      const bounds = arenaSize(config)
+      const bounds = world?.room.size ?? arenaSize(config)
       const { player, enemy } = state
       const follow = snapCamera ? 1 : 1 - Math.exp(-config.camera.followRate * safeElapsed)
       for (const axis of ['x', 'y'] as const) {
@@ -263,7 +282,7 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
         const focus = player.position[axis] + (enemy.position[axis] - player.position[axis]) * config.camera.enemyWeight
         const target = clamp(focus - view[axis] / 2, 0, limit)
         camera[axis] = clamp(camera[axis] + (target - camera[axis]) * follow, 0, limit)
-        origin[axis] = Math.round(camera[axis])
+        origin[axis] = Math.round(world?.camera[axis] ?? camera[axis])
       }
       if (shake.remaining > 0) {
         const strength = shake.amplitude * shake.remaining / shake.lifetime
@@ -280,7 +299,8 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
       ctx.translate(-origin.x, -origin.y)
 
       // 2. Pre-baked 3/4 Gothic Cathedral Arena & live braziers/dust
-      arena.draw(ctx, bounds, clock, enemy.stage)
+      if (world) drawRoom(world, enemy.stage)
+      else arena.draw(ctx, bounds, clock, enemy.stage)
 
       // 3. Floor-layer Boss Threats (Phase 2 erosion zones & crimson shadows)
       drawBossThreats(ctx, state, config, clock)
@@ -390,6 +410,7 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
       if (config.debug.shapes) {
         ctx.save()
         ctx.translate(-origin.x, -origin.y)
+        if (world) drawWorldDebug(ctx, world, config.player.radius)
         drawDebugArea(ctx, { center: player.position, radius: config.player.radius }, '#85ddbb', 0.08)
         drawDebugArea(ctx, { center: enemy.position, radius: config.enemy.radius }, '#ddacfb', 0.08)
         const facing = player.action?.facing ?? player.facing
@@ -404,8 +425,14 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
       }
     },
 
-    drawWorld(world: WorldState, config: GameConfig, elapsed: number, shapes: boolean, snap = false): void {
-      clock += Math.min(Math.max(elapsed, 0), 0.1)
+    drawWorld(world: WorldState, config: GameConfig, events: readonly CombatEvent[], elapsed: number, snap = false): void {
+      if (world.bossVisible) {
+        this.draw(world.combat, config, events, elapsed, snap, world)
+        drawFade(world)
+        return
+      }
+      const seconds = Math.min(Math.max(elapsed, 0), 0.1)
+      clock += seconds
       if (canvas.width !== WORLD_VIEW.x || canvas.height !== WORLD_VIEW.y) {
         canvas.width = WORLD_VIEW.x
         canvas.height = WORLD_VIEW.y
@@ -416,22 +443,34 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
       )
       lastWorldPosition = world.position
       if (moved > 0.15) walkAccum += moved * 0.25
+      if (snap) worldFlashes = []
+      for (const flash of worldFlashes) flash.remaining -= seconds * TICK_HZ
+      worldFlashes = worldFlashes.filter((flash) => flash.remaining > 0)
+      const lifetime = config.feedback.flashFrames
+      if (lifetime > 0) for (const event of events) worldFlashes.push({ ...event, lifetime, remaining: lifetime })
 
       origin.x = Math.round(world.camera.x)
       origin.y = Math.round(world.camera.y)
       ctx.save()
       ctx.translate(-origin.x, -origin.y)
-      drawWorldLayout(ctx, world)
+      drawRoom(world, 1)
+      for (const enemy of world.enemies) drawRoomTelegraph(ctx, enemy)
       drawPlayerActionVfx(ctx, world.combat, config, clock)
-      drawPlayerActor(ctx, world.combat, config, clock, moved, walkAccum)
-      for (const shot of world.combat.projectiles) drawProjectileVfx(ctx, shot, clock, shapes)
-      if (shapes) drawWorldDebug(ctx, world, config.player.radius)
+      drawDelayedEffects(ctx, world.combat, clock)
+      const inFront = (flash: FlashEvent) => flash.remaining > flash.lifetime * 0.45
+      const enemies = [...world.enemies].sort((a, b) => a.position.y - b.position.y)
+      const actor = (enemy: typeof enemies[number]) => drawRoomEnemy(ctx, enemy,
+        worldFlashes.some((flash) => flash.enemyId === enemy.id && inFront(flash)))
+      for (const enemy of enemies) if (enemy.position.y < world.position.y) actor(enemy)
+      drawPlayerActor(ctx, world.combat, config, clock, moved, walkAccum,
+        worldFlashes.some((flash) => flash.kind === 'received' && inFront(flash)))
+      for (const enemy of enemies) if (enemy.position.y >= world.position.y) actor(enemy)
+      for (const shot of world.combat.projectiles) drawProjectileVfx(ctx, shot, clock, config.debug.shapes)
+      for (const flash of worldFlashes) drawImpactFlash(ctx, flash,
+        world.enemies.find((enemy) => enemy.id === flash.enemyId)?.tuning.radius ?? config.player.radius)
+      if (config.debug.shapes) drawWorldDebug(ctx, world, config.player.radius)
       ctx.restore()
-
-      if (world.fade > 0) {
-        ctx.fillStyle = `rgba(8, 6, 13, ${world.fade})`
-        ctx.fillRect(0, 0, WORLD_VIEW.x, WORLD_VIEW.y)
-      }
+      drawFade(world)
     },
 
     toWorld(point: Vec2): Vec2 {

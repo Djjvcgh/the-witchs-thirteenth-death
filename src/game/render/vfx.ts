@@ -42,6 +42,7 @@ export const impactColors: Record<CombatEvent['kind'], string> = {
   charge: PALETTE.chargeAura,
   magic: '#c5b8ff',
   parry: PALETTE.parryPerfect,
+  parryShock: '#e2d6ff',
   dodge: PALETTE.dodgeCyan,
   received: PALETTE.signalRed,
   fireBurst: PALETTE.elements.fire.main,
@@ -549,7 +550,7 @@ export function drawProjectileVfx(ctx: CanvasRenderingContext2D, shot: Projectil
     ctx.fillStyle = '#ffffff'
     ctx.fillRect(-r, -1, r * 2.2, 2)
     drawPixelSpark(ctx, r, 0, 3, PALETTE.reflectTeal, '#ffffff')
-  } else if (shot.kind === 'boss') {
+  } else if (shot.kind === 'boss' || shot.kind === 'room-bolt') {
     // Boss Cold-Blue Star-Shard Volley (星屑连射 — 冷蓝可弹反!)
     ctx.fillStyle = PALETTE.signalBlueDeep
     ctx.fillRect(-r * 2.8, -2, r * 3, 4)
@@ -640,6 +641,12 @@ export function drawImpactFlash(
   const color = impactColors[flash.kind]
   const x = Math.round(flash.position.x)
   const y = Math.round(flash.position.y)
+
+  if (flash.kind === 'parryShock') {
+    const radius = (flash.radius ?? bodyRadius) * (0.2 + 0.8 * progress)
+    drawPixelRing(ctx, x, y, radius, color, opacity, true)
+    return
+  }
 
   if (flash.kind === 'parry') {
     // Signature Perfect Parry Starburst!

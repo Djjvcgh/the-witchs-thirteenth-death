@@ -21,6 +21,7 @@ function walkUntil(world: WorldState, move: Vec2, done: () => boolean) {
 function cross(world: WorldState, move: Vec2, destination: RoomId) {
   walkUntil(world, move, () => world.roomId === destination)
   walkUntil(world, STILL, () => world.fade === 0)
+  world.clearRoomEnemies()
 }
 
 function reachCourtyard(world: WorldState) {
@@ -29,18 +30,24 @@ function reachCourtyard(world: WorldState) {
   walkUntil(world, NORTH, () => world.position.y <= 176)
 }
 
+function reachChapelLever(world: WorldState) {
+  cross(world, WEST, 'R4')
+  walkUntil(world, WEST, () => world.position.x <= 522)
+  walkUntil(world, SOUTH, () => world.nearest?.id === 'chapel-lever')
+}
+
 describe('M6 箱庭房间', () => {
   it('从圣所走主路到礼拜堂，拉闸后完成回环并能反向通过', () => {
-    const world = new WorldState(createConfig())
+    const world = new WorldState(createConfig(), undefined, { ...newSave(), defeatedEnemies: ['chapel-warden'] })
     reachCourtyard(world)
-    cross(world, WEST, 'R4')
-    walkUntil(world, WEST, () => world.nearest?.id === 'chapel-lever')
+    reachChapelLever(world)
     expect(world.step({ move: STILL, interact: true })).toBe(true)
     expect(world.notice?.text).toContain('已开启铁栅捷径')
-    cross(world, WEST, 'R1')
+    cross(world, SOUTH, 'R1')
     expect(world.position).toEqual({ x: 48, y: 174 })
     expect(world.isOpen('chapel-grate')).toBe(true)
     cross(world, WEST, 'R4')
+    expect(world.position).toEqual({ x: 522, y: 312 })
   })
 
   it('从圣所侧走路、闪避和按 F 都无法打开反锁铁栅', () => {
@@ -55,19 +62,21 @@ describe('M6 箱庭房间', () => {
     expect(world.fade).toBe(0)
   })
 
-  it('从钟楼右路经过刻痕祭坛抵达首领门白盒演示区', () => {
+  it('从钟楼右路经过刻痕祭坛抵达首领门', () => {
     const world = new WorldState(createConfig())
     reachCourtyard(world)
     cross(world, EAST, 'R5')
     walkUntil(world, EAST, () => world.nearest?.kind === 'altar')
     world.step({ move: STILL, interact: true })
     expect(world.saveData().lastRestId).toBe('stairs-altar')
+    world.clearRoomEnemies()
     walkUntil(world, NORTH, () => world.position.y <= 118)
     cross(world, EAST, 'R6')
     walkUntil(world, EAST, () => world.nearest?.kind === 'boss_gate')
     world.step({ move: STILL, interact: true })
-    expect(world.position).toEqual({ x: 798, y: 270 })
-    expect(world.notice?.text).toBe('已进入首领门后的白盒演示区')
+    expect(world.position).toEqual(rooms.R6.boss?.entrance)
+    expect(world.notice?.text).toContain('首领战开始')
+    world.clearRoomEnemies()
     cross(world, WEST, 'R5')
     expect(world.position).toEqual({ x: 672, y: 118 })
   })
@@ -124,7 +133,7 @@ describe('M6 箱庭房间', () => {
   })
 
   it('镜头在单屏锁定，在大房间平滑跟随并钳制，彼岸可独立勘察', () => {
-    const world = new WorldState(createConfig())
+    const world = new WorldState(createConfig(), undefined, { ...newSave(), defeatedEnemies: ['witch-of-twelve-scars'] })
     expect(world.camera).toEqual({ x: 0, y: 0 })
     world.teleport('R6')
     walkUntil(world, EAST, () => world.position.x >= 440)
@@ -178,11 +187,10 @@ describe('M6 存档骨架', () => {
     const world = new WorldState(createConfig(), undefined, {
       ...newSave(), deathMarks: 5, ferryCount: 2, collectedItems: ['item-1'], readMemories: ['memory-1'],
       unlockedWeapons: ['sword', 'staff'], unlockedSpells: ['fire', 'frost'], unlockedEngravings: ['mana'],
-      engravingSlots: 2, purificationCharges: 1, defeatedEnemies: ['elite-1'],
+      engravingSlots: 2, purificationCharges: 1, defeatedEnemies: ['elite-1', 'chapel-warden'],
     })
     reachCourtyard(world)
-    cross(world, WEST, 'R4')
-    walkUntil(world, WEST, () => world.nearest?.kind === 'shortcut_lever')
+    reachChapelLever(world)
     world.step({ move: STILL, interact: true })
     const snapshot = world.saveData()
     const restored = deserializeSave(serializeSave(snapshot))
@@ -190,7 +198,7 @@ describe('M6 存档骨架', () => {
     const resumed = new WorldState(createConfig(), undefined, restored ?? newSave())
     expect(resumed.roomId).toBe('R4')
     expect(resumed.position).toEqual(snapshot.position)
-    cross(resumed, WEST, 'R1')
+    cross(resumed, SOUTH, 'R1')
   })
 
   it.each([

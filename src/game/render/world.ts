@@ -13,7 +13,7 @@ const pointColors: Record<InteractionPoint['kind'], string> = {
   boss_gate: '#edaa96',
 }
 
-export function drawWorldLayout(ctx: CanvasRenderingContext2D, world: WorldState): void {
+export function drawWorldLayout(ctx: CanvasRenderingContext2D, world: WorldState, drawChamber?: () => void): void {
   const { room, camera } = world
   ctx.fillStyle = '#191723'
   ctx.fillRect(0, 0, room.size.x, room.size.y)
@@ -22,6 +22,7 @@ export function drawWorldLayout(ctx: CanvasRenderingContext2D, world: WorldState
     ctx.fillRect(0, y, room.size.x, 1)
     for (let x = y % 48 === 0 ? 0 : 24; x < room.size.x; x += 48) ctx.fillRect(x, y, 1, 24)
   }
+  drawChamber?.()
   for (const { x, y, width, height } of world.solids) {
     ctx.fillStyle = '#2d293a'
     ctx.fillRect(x, y, width, height)
@@ -31,10 +32,18 @@ export function drawWorldLayout(ctx: CanvasRenderingContext2D, world: WorldState
     ctx.fillRect(x, y + height - 4, width, 4)
   }
   for (const door of room.doors) drawDoor(ctx, world, door)
+  if (world.bossActive && room.boss) {
+    const { x, y, width, height } = room.boss.gate
+    ctx.fillStyle = '#663049'
+    ctx.fillRect(x, y, width, height)
+    ctx.fillStyle = '#c6758f'
+    for (let bar = y + 3; bar < y + height; bar += 7) ctx.fillRect(x, bar, width, 2)
+  }
 
   const nearest = world.nearest
   for (const point of room.points) {
     if (point.kind === 'shortcut_gate' && world.isOpen(point.shortcut)) continue
+    if (point.kind === 'boss_gate' && (world.bossVisible || world.room.boss && world.hasDefeated(world.room.boss.id))) continue
     const { x, y } = point.position
     const active = nearest === point
     ctx.fillStyle = '#11101a'
@@ -57,7 +66,7 @@ function drawDoor(ctx: CanvasRenderingContext2D, world: WorldState, door: RoomDo
   const { size } = world.room
   const depth = world.tuning.wallThickness
   const { x, y, width, height } = doorRect(size, door, depth)
-  const locked = door.shortcut && !world.isOpen(door.shortcut)
+  const locked = world.bossActive || door.shortcut && !world.isOpen(door.shortcut)
   ctx.fillStyle = locked ? '#3a2029' : door.shortcut ? '#183832' : '#382d28'
   ctx.fillRect(x, y, width, height)
   ctx.fillStyle = locked ? '#ac756a' : door.shortcut ? '#7fdac4' : '#c5ab76'
@@ -73,7 +82,7 @@ function drawDoor(ctx: CanvasRenderingContext2D, world: WorldState, door: RoomDo
   ctx.font = '10px "Microsoft YaHei", system-ui, sans-serif'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillText(locked ? '反锁铁栅' : door.destination, labelX, labelY)
+  ctx.fillText(world.bossActive ? '战斗封锁' : locked ? '反锁铁栅' : door.destination, labelX, labelY)
   ctx.textBaseline = 'alphabetic'
 }
 

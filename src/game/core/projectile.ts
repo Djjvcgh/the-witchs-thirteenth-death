@@ -11,6 +11,7 @@ interface Flight {
   remaining: number
   damage: number
   contacted: boolean
+  hitEnemies?: Set<string>
 }
 
 export type Payload =
@@ -18,6 +19,7 @@ export type Payload =
   | { kind: 'weapon'; weapon: WeaponId; action: 'charge'; staminaCost: number }
   | { kind: 'spell'; spell: SpellId; instant: boolean; backlashDamage: number }
   | { kind: 'boss' }
+  | { kind: 'room-bolt'; sourceId: string; name: string }
   | { kind: 'reflected'; postureDamage: number }
 
 export type Projectile = Flight & Payload
