@@ -1,6 +1,8 @@
 import type { GameConfig } from '../config/combat'
+import type { RoomId } from '../config/world'
 import type { CombatEvent, CombatState } from '../core/combat'
 import { chargeReady } from '../core/player-action'
+import type { WorldState } from '../core/world-state'
 
 const STORAGE_KEY = 'witch13-audio-muted'
 
@@ -12,6 +14,24 @@ interface AudioSnapshot {
   enemyStage: 1 | 2
   playerDead: boolean
   enemyDead: boolean
+}
+
+interface WorldAudioSnapshot {
+  roomId: RoomId
+  collectedCount: number
+  shortcutsCount: number
+  purificationCharges: number
+  ferryCount: number
+  panelKind: string
+  enemyAttacks: Map<string, string>
+  enemyPhases: Map<string, string>
+  enemyAlive: Map<string, boolean>
+}
+
+interface FerryAmbienceHandle {
+  gain: GainNode
+  oscillators: OscillatorNode[]
+  timer: number
 }
 
 function readMutedPreference(): boolean {
@@ -37,6 +57,9 @@ export interface SoundEngine {
   toggleMute(): boolean
   resetSnapshot(state: CombatState, config: GameConfig): void
   sync(state: CombatState, config: GameConfig, events: readonly CombatEvent[]): void
+  resetWorldSnapshot(world: WorldState, config: GameConfig): void
+  syncWorld(world: WorldState, config: GameConfig, events: readonly CombatEvent[]): void
+  stopAmbience(): void
   playUiClick(): void
   playOutcome(kind: 'victory' | 'collapse'): void
 }
@@ -47,6 +70,10 @@ export function createSoundEngine(): SoundEngine {
   let noiseBuffer: AudioBuffer | null = null
   let muted = readMutedPreference()
   let prev: AudioSnapshot | null = null
+  let prevWorld: WorldAudioSnapshot | null = null
+  let ferryAmbience: FerryAmbienceHandle | null = null
+  let wantFerryAmbience = false
+  let chimeIndex = 0
 
   function ensureContext(): AudioContext | null {
     if (muted) return null
@@ -276,6 +303,186 @@ export function createSoundEngine(): SoundEngine {
     tone('sine', 739.99, 739.99, 1.1, 0.16, 0.24) // F#5 (Picardy third gothic resolution)
   }
 
+  // ---- Exploration, Room-Enemy & Ethereal Ferry Cues ----
+
+  function playParryShock(): void {
+    noise(0.14, 0.28, 'bandpass', 2400, 560, 2.0)
+    tone('triangle', 1568, 784, 0.22, 0.2)
+    tone('sine', 2349, 1760, 0.24, 0.14, 0.015)
+  }
+
+  function playEnemySignal(signal: 'blue' | 'red'): void {
+    if (signal === 'blue') {
+      tone('triangle', 1046.5, 1396.9, 0.11, 0.1)
+      tone('sine', 2093, 1975.5, 0.12, 0.07, 0.015)
+    } else {
+      tone('sawtooth', 146.8, 110, 0.22, 0.13)
+      tone('triangle', 293.6, 220, 0.18, 0.09, 0.02)
+    }
+  }
+
+  function playEnemyDefeat(elite: boolean): void {
+    if (elite) {
+      playVictoryChord()
+      return
+    }
+    tone('sine', 165, 58, 0.26, 0.22)
+    noise(0.16, 0.18, 'lowpass', 920, 180)
+  }
+
+  function playPickup(): void {
+    // Luminous sacred relic arpeggio
+    tone('sine', 587.33, 587.33, 0.24, 0.15) // D5
+    tone('triangle', 739.99, 739.99, 0.26, 0.14, 0.055) // F#5
+    tone('sine', 880, 880, 0.3, 0.15, 0.11) // A5
+    tone('sine', 1174.66, 1174.66, 0.42, 0.14, 0.17) // D6 shimmer
+  }
+
+  function playShortcutOpen(): void {
+    // Heavy subterranean iron portcullis grind + lock clunk
+    noise(0.38, 0.28, 'bandpass', 360, 180, 1.4)
+    tone('sawtooth', 98, 62, 0.38, 0.18)
+    tone('triangle', 420, 210, 0.14, 0.2, 0.14)
+    tone('sine', 130, 52, 0.28, 0.26, 0.26)
+    noise(0.12, 0.22, 'lowpass', 1100, 240, 1.2, 0.26)
+  }
+
+  function playAltarRest(tier: 'sanctuary' | 'altar'): void {
+    if (tier === 'sanctuary') {
+      tone('sine', 392, 392, 0.65, 0.14) // G4
+      tone('triangle', 587.33, 587.33, 0.72, 0.13, 0.06) // D5
+      tone('sine', 783.99, 783.99, 0.85, 0.11, 0.14) // G5
+    } else {
+      tone('sine', 220, 220, 0.55, 0.15) // A3
+      tone('triangle', 329.63, 329.63, 0.65, 0.12, 0.07) // E4
+      tone('sine', 440, 435, 0.6, 0.09, 0.14) // A4
+    }
+  }
+
+  function playPurify(): void {
+    // Ethereal soul cleansing resolution
+    tone('sine', 440, 440, 0.7, 0.14)
+    tone('sine', 659.25, 659.25, 0.75, 0.14, 0.06)
+    tone('triangle', 880, 880, 0.85, 0.14, 0.12)
+    tone('sine', 1318.5, 1318.5, 0.95, 0.12, 0.19)
+    noise(0.32, 0.1, 'highpass', 2400, 4200, 1.4, 0.05)
+  }
+
+  function playMemoryEcho(ferry: boolean): void {
+    // Delicate glass wind-chime overtones
+    const notes = ferry ? [1046.5, 1318.5, 1567.98, 2093] : [659.25, 880, 1174.66]
+    notes.forEach((freq, idx) => {
+      tone('sine', freq, freq * 0.996, 0.65, ferry ? 0.08 : 0.09, idx * 0.075)
+    })
+  }
+
+  function playRoomTransition(toFerry: boolean): void {
+    if (toFerry) {
+      playMemoryEcho(true)
+      return
+    }
+    noise(0.18, 0.1, 'bandpass', 540, 260, 1.1)
+    tone('sine', 165, 130, 0.18, 0.07)
+  }
+
+  function playFerryReturn(): void {
+    tone('sine', 523.25, 523.25, 0.75, 0.13)
+    tone('sine', 659.25, 659.25, 0.85, 0.12, 0.1)
+    tone('triangle', 783.99, 783.99, 0.95, 0.12, 0.2)
+    tone('sine', 1046.5, 1046.5, 1.1, 0.1, 0.3)
+  }
+
+  function stopFerryAmbienceNow(): void {
+    if (!ferryAmbience) return
+    const handle = ferryAmbience
+    ferryAmbience = null
+    window.clearInterval(handle.timer)
+    if (ctx) {
+      const now = ctx.currentTime
+      try {
+        handle.gain.gain.cancelScheduledValues(now)
+        handle.gain.gain.setValueAtTime(Math.max(0.0001, handle.gain.gain.value), now)
+        handle.gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.32)
+        for (const osc of handle.oscillators) osc.stop(now + 0.36)
+      } catch {
+        // Ignore already-stopped oscillator nodes
+      }
+    }
+  }
+
+  function syncFerryAmbience(): void {
+    if (!wantFerryAmbience || muted) {
+      stopFerryAmbienceNow()
+      return
+    }
+    if (ferryAmbience) return
+    const audio = ensureContext()
+    if (!audio || !master) return
+    const now = audio.currentTime
+    const padGain = audio.createGain()
+    padGain.gain.setValueAtTime(0.0001, now)
+    padGain.gain.linearRampToValueAtTime(0.075, now + 1.2)
+    padGain.connect(master)
+
+    // Ultra-gentle Dsus2 moonlit harmonic drone (D4, A4, E5) + slow breath LFO
+    const freqs = [293.66, 440, 659.25]
+    const weights = [0.42, 0.34, 0.18]
+    const oscillators: OscillatorNode[] = []
+    freqs.forEach((f, idx) => {
+      const osc = audio.createOscillator()
+      const sub = audio.createGain()
+      osc.type = 'sine'
+      osc.frequency.setValueAtTime(f, now)
+      sub.gain.setValueAtTime(weights[idx], now)
+      osc.connect(sub)
+      sub.connect(padGain)
+      osc.start(now)
+      oscillators.push(osc)
+    })
+
+    const lfo = audio.createOscillator()
+    const lfoGain = audio.createGain()
+    lfo.type = 'sine'
+    lfo.frequency.setValueAtTime(0.16, now)
+    lfoGain.gain.setValueAtTime(0.018, now)
+    lfo.connect(lfoGain)
+    lfoGain.connect(padGain.gain)
+    lfo.start(now)
+    oscillators.push(lfo)
+
+    // Periodic delicate moon-bell wind-chime shimmer
+    const pentatonic = [1174.66, 1318.5, 1479.98, 1760, 1975.5]
+    const timer = window.setInterval(() => {
+      if (muted || !wantFerryAmbience) return
+      const freq = pentatonic[chimeIndex++ % pentatonic.length]
+      tone('sine', freq, freq * 0.998, 1.35, 0.036)
+    }, 3400)
+
+    ferryAmbience = { gain: padGain, oscillators, timer }
+  }
+
+  function snapshotWorld(world: WorldState): WorldAudioSnapshot {
+    const enemyAttacks = new Map<string, string>()
+    const enemyPhases = new Map<string, string>()
+    const enemyAlive = new Map<string, boolean>()
+    for (const enemy of world.enemies) {
+      enemyAttacks.set(enemy.id, enemy.attack ? `${enemy.attack.move.signal}:${enemy.attack.phase}` : 'none')
+      enemyPhases.set(enemy.id, enemy.action.phase)
+      enemyAlive.set(enemy.id, enemy.hp > 0)
+    }
+    return {
+      roomId: world.roomId,
+      collectedCount: world.progression.collectedItems.length,
+      shortcutsCount: world.openShortcuts.length,
+      purificationCharges: world.progression.purificationCharges,
+      ferryCount: world.progression.ferryCount,
+      panelKind: world.panel ? `${world.panel.kind}:${world.panel.kind === 'rest' ? world.panel.tier : ''}` : 'none',
+      enemyAttacks,
+      enemyPhases,
+      enemyAlive,
+    }
+  }
+
   function snapshot(state: CombatState, config: GameConfig): AudioSnapshot {
     const a = state.player.action
     return {
@@ -291,7 +498,10 @@ export function createSoundEngine(): SoundEngine {
 
   return {
     unlock() {
-      if (!muted) ensureContext()
+      if (!muted) {
+        ensureContext()
+        syncFerryAmbience()
+      }
     },
 
     isMuted() {
@@ -302,6 +512,7 @@ export function createSoundEngine(): SoundEngine {
       muted = next
       writeMutedPreference(muted)
       if (!muted) ensureContext()
+      syncFerryAmbience()
     },
 
     toggleMute() {
@@ -311,11 +522,77 @@ export function createSoundEngine(): SoundEngine {
         ensureContext()
         tone('sine', 660, 880, 0.08, 0.12)
       }
+      syncFerryAmbience()
       return muted
+    },
+
+    stopAmbience() {
+      wantFerryAmbience = false
+      stopFerryAmbienceNow()
     },
 
     resetSnapshot(state: CombatState, config: GameConfig) {
       prev = snapshot(state, config)
+    },
+
+    resetWorldSnapshot(world: WorldState, config: GameConfig) {
+      prev = snapshot(world.combat, config)
+      prevWorld = snapshotWorld(world)
+      wantFerryAmbience = world.roomId === 'R0'
+      syncFerryAmbience()
+    },
+
+    syncWorld(world: WorldState, config: GameConfig, events: readonly CombatEvent[]) {
+      const curr = snapshotWorld(world)
+      wantFerryAmbience = world.roomId === 'R0'
+      syncFerryAmbience()
+
+      if (!prevWorld) {
+        prevWorld = curr
+        prev = snapshot(world.combat, config)
+        return
+      }
+
+      if (!muted) {
+        if (curr.roomId !== prevWorld.roomId) {
+          if (curr.ferryCount > prevWorld.ferryCount) playFerryReturn()
+          else playRoomTransition(curr.roomId === 'R0')
+        }
+        if (curr.collectedCount > prevWorld.collectedCount) playPickup()
+        if (curr.shortcutsCount > prevWorld.shortcutsCount) playShortcutOpen()
+        if (curr.purificationCharges < prevWorld.purificationCharges) playPurify()
+
+        if (curr.panelKind !== prevWorld.panelKind && curr.panelKind !== 'none') {
+          if (curr.panelKind === 'rest:sanctuary') playAltarRest('sanctuary')
+          else if (curr.panelKind === 'rest:altar') playAltarRest('altar')
+          else if (curr.panelKind.startsWith('memory:')) playMemoryEcho(world.roomId === 'R0')
+          else if (curr.panelKind.startsWith('ferry:')) playMemoryEcho(true)
+          else if (curr.panelKind.startsWith('journal:')) tone('triangle', 520, 380, 0.045, 0.08)
+        }
+
+        // Room-enemy cues (outside Boss arena and outside peaceful R0)
+        if (world.roomId !== 'R0' && !world.bossVisible) {
+          for (const enemy of world.enemies) {
+            const prevAtk = prevWorld.enemyAttacks.get(enemy.id) ?? 'none'
+            const currAtk = curr.enemyAttacks.get(enemy.id) ?? 'none'
+            if (currAtk !== prevAtk && currAtk.endsWith(':windup')) {
+              playEnemySignal(currAtk.startsWith('blue') ? 'blue' : 'red')
+            }
+            const prevPhase = prevWorld.enemyPhases.get(enemy.id)
+            if (enemy.action.phase === 'vulnerable' && prevPhase !== 'vulnerable') {
+              playPostureBreak()
+            }
+            const wasAlive = prevWorld.enemyAlive.get(enemy.id)
+            if (wasAlive && enemy.hp === 0) {
+              playEnemyDefeat(enemy.permanent)
+            }
+          }
+        }
+      }
+
+      prevWorld = curr
+      if (world.roomId !== 'R0') this.sync(world.combat, config, events)
+      else prev = snapshot(world.combat, config)
     },
 
     sync(state: CombatState, config: GameConfig, events: readonly CombatEvent[]) {
@@ -373,6 +650,7 @@ export function createSoundEngine(): SoundEngine {
             case 'charge': playHit(true); break
             case 'magic': playHit(false); break
             case 'parry': playPerfectParry(); break
+            case 'parryShock': playParryShock(); break
             case 'dodge': playPerfectDodge(); break
             case 'received': playPlayerHurt(); break
             case 'fireBurst': playFireBurst(); break

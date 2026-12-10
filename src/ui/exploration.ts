@@ -55,8 +55,9 @@ export function mountExplorationUi() {
     <section class="title-screen build-screen" id="title-screen" aria-label="选择游戏模式">
       <div class="title-modes">
         <article class="title-mode">
+          <p class="title-seal" aria-hidden="true">✦ 微型箱庭切片 · 废弃复生圣堂 ✦</p>
           <h2>踏入圣堂</h2>
-          <p>箱庭探索</p>
+          <p>连通箱庭探索 · 沿途解锁装备与刻印 · 折印异化与第十三次死亡彼岸</p>
           <p id="saved-room" hidden></p>
           <div class="actions">
             <button id="start-exploration" type="button">踏入圣堂</button>
@@ -65,8 +66,9 @@ export function mountExplorationUi() {
           </div>
         </article>
         <article class="title-mode">
+          <p class="title-seal" aria-hidden="true">✦ 旧梦单首领试炼 · 十二刻痕的魔女 ✦</p>
           <h2>旧梦演武</h2>
-          <p>单 Boss 速战</p>
+          <p>单 Boss 速战 · 自由选配武器魔法与刻印，直面一二阶段魔女试炼</p>
           <div class="actions"><button id="start-practice" type="button">选择构筑</button></div>
         </article>
       </div>
@@ -112,8 +114,9 @@ export function createExploration(
   const syncPanels = bindWorldPanels(elements.dialog, () => world, persist, (open) => {
     clearInput()
     if (!open && world) elements.canvas.focus({ preventScroll: true })
-  })
+  }, () => sound.playUiClick())
   elements.journal.addEventListener('click', () => {
+    sound.playUiClick()
     world?.toggleJournal()
     syncPanels()
   })
@@ -205,11 +208,15 @@ export function createExploration(
     },
     leave() {
       persist()
+      sound.stopAmbience()
       world = null
       syncPanels()
       bannerAnimation?.cancel()
       elements.banner.hidden = true
       elements.prompt.hidden = true
+      delete elements.canvas.parentElement?.dataset.room
+      delete elements.banner.dataset.room
+      delete elements.prompt.dataset.room
     },
     persist,
     handleKey(event: KeyboardEvent): boolean {
@@ -238,13 +245,17 @@ export function createExploration(
       if (!world) return
       const roomChanged = shownRoom !== world.roomId
       const snapCombat = snap || roomChanged || shownBoss !== world.bossVisible
-      if (snapCombat) sound.resetSnapshot(world.combat, config)
+      if (snap) sound.resetWorldSnapshot(world, config)
+      else if (snapCombat) sound.resetSnapshot(world.combat, config)
       shownBoss = world.bossVisible
       renderer.drawWorld(world, config, effects, elapsed, snapCombat)
-      if (world.roomId !== 'R0') sound.sync(world.combat, config, effects)
+      if (!snap) sound.syncWorld(world, config, effects)
       effects.length = 0
       if (roomChanged) {
         shownRoom = world.roomId
+        if (elements.canvas.parentElement) elements.canvas.parentElement.dataset.room = world.roomId
+        elements.banner.dataset.room = world.roomId
+        elements.prompt.dataset.room = world.roomId
         setText(elements.banner, `${world.roomId} · ${world.room.name}`)
         elements.banner.hidden = false
         bannerAnimation?.cancel()

@@ -25,7 +25,7 @@ import {
 import type { FlashEvent } from './vfx'
 import { WORLD_VIEW } from '../config/world'
 import type { WorldState } from '../core/world-state'
-import { drawWorldDebug, drawWorldLayout } from './world'
+import { drawWorldDebug, drawWorldLayout, drawWorldVignette } from './world'
 import { drawRoomEnemy, drawRoomTelegraph } from './room-enemy'
 
 function drawBossElementalAura(
@@ -178,14 +178,25 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
   let prevEnemyStage: 1 | 2 = 1
   let lastWorldPosition: Vec2 | undefined
   let worldFlashes: FlashEvent[] = []
+  let worldDodgeGhostTick = 0
+  const worldEnemyPositions = new Map<string, Vec2>()
+  const worldEnemyPhases = new Map<string, string>()
+  const worldEnemyAttacks = new Map<string, string>()
 
   function resize() {
     scale = Math.max(1, Math.floor(Math.min(stage.clientWidth / canvas.width, stage.clientHeight / canvas.height)))
-    canvas.style.width = `${canvas.width * scale}px`
-    canvas.style.height = `${canvas.height * scale}px`
-    stage.style.setProperty('--canvas-height', canvas.style.height)
-    canvas.style.left = `${Math.floor((stage.clientWidth - canvas.width * scale) / 2)}px`
-    canvas.style.top = `${Math.floor((stage.clientHeight - canvas.height * scale) / 2)}px`
+    const canvasW = canvas.width * scale
+    const canvasH = canvas.height * scale
+    const left = Math.floor((stage.clientWidth - canvasW) / 2)
+    const top = Math.floor((stage.clientHeight - canvasH) / 2)
+    canvas.style.width = `${canvasW}px`
+    canvas.style.height = `${canvasH}px`
+    stage.style.setProperty('--canvas-width', `${canvasW}px`)
+    stage.style.setProperty('--canvas-height', `${canvasH}px`)
+    stage.style.setProperty('--canvas-left', `${left}px`)
+    stage.style.setProperty('--canvas-top', `${top}px`)
+    canvas.style.left = `${left}px`
+    canvas.style.top = `${top}px`
     ctx.imageSmoothingEnabled = false
   }
 
@@ -194,11 +205,20 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
 
   function drawRoom(world: WorldState, bossStage: 1 | 2) {
     const boss = world.room.boss
-    drawWorldLayout(ctx, world, boss && (() => {
+    drawWorldLayout(ctx, world, clock, boss && (() => {
       ctx.save()
       ctx.translate(boss.chamberLeft, 0)
       chamber.draw(ctx, { x: world.room.size.x - boss.chamberLeft, y: world.room.size.y }, clock, bossStage)
       ctx.restore()
+      // Blend open doorway carpet across the 8px arena left-wall lip when boss gate is open
+      if (!world.bossActive && world.hasDefeated(boss.id)) {
+        const { y, height } = boss.gate
+        ctx.fillStyle = '#21142b'
+        ctx.fillRect(boss.chamberLeft - 4, y + 14, 18, height - 28)
+        ctx.fillStyle = '#2d1b3b'
+        ctx.fillRect(boss.chamberLeft - 4, y + 18, 18, 1)
+        ctx.fillRect(boss.chamberLeft - 4, y + height - 19, 18, 1)
+      }
     }))
   }
 
@@ -433,35 +453,109 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
         return
       }
       const seconds = Math.min(Math.max(elapsed, 0), 0.1)
+      const elapsedFrames = seconds * TICK_HZ
       clock += seconds
       if (canvas.width !== WORLD_VIEW.x || canvas.height !== WORLD_VIEW.y) {
         canvas.width = WORLD_VIEW.x
         canvas.height = WORLD_VIEW.y
         resize()
       } else if (snap) resize()
+      ctx.imageSmoothingEnabled = false
+
       const moved = snap || !lastWorldPosition ? 0 : Math.hypot(
         world.position.x - lastWorldPosition.x, world.position.y - lastWorldPosition.y,
       )
-      lastWorldPosition = world.position
+      lastWorldPosition = { ...world.position }
       if (moved > 0.15) walkAccum += moved * 0.25
-      if (snap) worldFlashes = []
-      for (const flash of worldFlashes) flash.remaining -= seconds * TICK_HZ
+
+      if (snap) {
+        worldFlashes = []
+        particles.clear()
+        shake.remaining = 0
+        worldEnemyPositions.clear()
+        worldEnemyPhases.clear()
+        worldEnemyAttacks.clear()
+      }
+
+      // Player dodge afterimage trail during exploration combat
+      if (world.combat.player.action?.kind === 'dodge') {
+        worldDodgeGhostTick += elapsedFrames
+        if (worldDodgeGhostTick >= 2.2) {
+          worldDodgeGhostTick = 0
+          particles.addAfterimage(world.position.x, world.position.y, Math.cos(world.combat.player.action.facing) < 0)
+        }
+      } else {
+        worldDodgeGhostTick = 2.2
+      }
+
+      // Observe room-enemy state transitions for crisp read-only VFX bursts
+      const enemyMoved = new Map<string, boolean>()
+      for (const enemy of world.enemies) {
+        const prevPos = worldEnemyPositions.get(enemy.id)
+        const dist = prevPos ? Math.hypot(enemy.position.x - prevPos.x, enemy.position.y - prevPos.y) : 0
+        enemyMoved.set(enemy.id, dist > 0.12)
+        worldEnemyPositions.set(enemy.id, { ...enemy.position })
+
+        const prevPhase = worldEnemyPhases.get(enemy.id)
+        if (enemy.action.phase === 'vulnerable' && prevPhase !== 'vulnerable') {
+          particles.spawnBurst(enemy.position.x, enemy.position.y - 10, 18, '#ffd68a', '#ffffff', 1.1, 3.2, 24, 'spark')
+        }
+        worldEnemyPhases.set(enemy.id, enemy.action.phase)
+
+        // Candle mage retreat blue wisp & Knight heavy slam shock dust
+        if (enemy.kind === 'candle_mage' && enemy.retreatFrames > 0 && Math.floor(clock * 30) % 2 === 0) {
+          particles.spawnBurst(enemy.position.x, enemy.position.y - 4, 2, PALETTE.signalBlue, '#d9f4ff', 0.4, 1.4, 14, 'pixel')
+        }
+        const attackKey = enemy.attack ? `${enemy.attack.move.name}:${enemy.attack.phase}` : 'none'
+        const prevAttackKey = worldEnemyAttacks.get(enemy.id)
+        if (enemy.kind === 'acolyte_knight' && prevAttackKey === '重砸:windup' && attackKey === '重砸:recovery') {
+          particles.spawnBurst(enemy.position.x, enemy.position.y, 16, PALETTE.signalRed, PALETTE.signalRedCore, 1.2, 3.2, 22, 'pixel')
+        }
+        worldEnemyAttacks.set(enemy.id, attackKey)
+      }
+
+      for (const flash of worldFlashes) flash.remaining -= elapsedFrames
       worldFlashes = worldFlashes.filter((flash) => flash.remaining > 0)
+      shake.remaining = Math.max(0, shake.remaining - elapsedFrames)
       const lifetime = config.feedback.flashFrames
-      if (lifetime > 0) for (const event of events) worldFlashes.push({ ...event, lifetime, remaining: lifetime })
+      for (const event of events) {
+        if (lifetime > 0) worldFlashes.push({ ...event, lifetime, remaining: lifetime })
+        particles.emitForEvent(event, world.combat)
+        const amplitude = event.kind in config.impact ? config.impact[event.kind as keyof GameConfig['impact']].shakePixels : 0
+        if (amplitude > 0 && config.feedback.shakeFrames > 0) {
+          shake = { lifetime: config.feedback.shakeFrames, remaining: config.feedback.shakeFrames, amplitude }
+        }
+      }
+      particles.update(elapsedFrames, world.position)
 
       origin.x = Math.round(world.camera.x)
       origin.y = Math.round(world.camera.y)
+      if (shake.remaining > 0) {
+        const strength = (shake.amplitude * shake.remaining) / shake.lifetime
+        const phase = (shake.lifetime - shake.remaining) * 2.1
+        origin.x += Math.round(Math.cos(phase) * strength)
+        origin.y += Math.round(Math.sin(phase + 0.6) * strength * 0.6)
+      }
+
+      ctx.fillStyle = world.roomId === 'R0' ? PALETTE.ferry.waterDeep : PALETTE.voidBg
+      ctx.fillRect(0, 0, WORLD_VIEW.x, WORLD_VIEW.y)
+
       ctx.save()
       ctx.translate(-origin.x, -origin.y)
       drawRoom(world, 1)
-      for (const enemy of world.enemies) drawRoomTelegraph(ctx, enemy)
+      for (const enemy of world.enemies) drawRoomTelegraph(ctx, enemy, clock)
+      particles.drawAfterimages(ctx)
       drawPlayerActionVfx(ctx, world.combat, config, clock)
       drawDelayedEffects(ctx, world.combat, clock)
       const inFront = (flash: FlashEvent) => flash.remaining > flash.lifetime * 0.45
       const enemies = [...world.enemies].sort((a, b) => a.position.y - b.position.y)
-      const actor = (enemy: typeof enemies[number]) => drawRoomEnemy(ctx, enemy,
-        worldFlashes.some((flash) => flash.enemyId === enemy.id && inFront(flash)))
+      const actor = (enemy: typeof enemies[number]) => drawRoomEnemy(
+        ctx,
+        enemy,
+        worldFlashes.some((flash) => flash.enemyId === enemy.id && inFront(flash)),
+        clock,
+        enemyMoved.get(enemy.id) ?? false,
+      )
       for (const enemy of enemies) if (enemy.position.y < world.position.y) actor(enemy)
       drawPlayerActor(ctx, world.combat, config, clock, moved, walkAccum,
         worldFlashes.some((flash) => flash.kind === 'received' && inFront(flash)))
@@ -469,8 +563,12 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, stage: HTMLEleme
       for (const shot of world.combat.projectiles) drawProjectileVfx(ctx, shot, clock, config.debug.shapes)
       for (const flash of worldFlashes) drawImpactFlash(ctx, flash,
         world.enemies.find((enemy) => enemy.id === flash.enemyId)?.tuning.radius ?? config.player.radius)
+      particles.drawParticles(ctx)
       if (config.debug.shapes) drawWorldDebug(ctx, world, config.player.radius)
       ctx.restore()
+
+      const lowHp = world.combat.player.hp > 0 && world.combat.player.hp / Math.max(1, world.soul.maxHp) <= 0.34
+      drawWorldVignette(ctx, WORLD_VIEW.x, WORLD_VIEW.y, world.roomId, lowHp)
       drawFade(world)
     },
 

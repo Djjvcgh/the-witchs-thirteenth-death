@@ -596,7 +596,7 @@ export function drawProjectileVfx(ctx: CanvasRenderingContext2D, shot: Projectil
   ctx.restore()
 
   // Subtle pixel trail dot behind moving shots
-  const tailColor = shot.kind === 'boss' ? PALETTE.signalBlue
+  const tailColor = shot.kind === 'boss' || shot.kind === 'room-bolt' ? PALETTE.signalBlue
     : shot.kind === 'spell' ? PALETTE.elements[shot.spell].main
       : shot.kind === 'reflected' ? PALETTE.reflectTeal : PALETTE.staffMain
   ctx.fillStyle = tailColor
@@ -643,8 +643,29 @@ export function drawImpactFlash(
   const y = Math.round(flash.position.y)
 
   if (flash.kind === 'parryShock') {
-    const radius = (flash.radius ?? bodyRadius) * (0.2 + 0.8 * progress)
-    drawPixelRing(ctx, x, y, radius, color, opacity, true)
+    const maxR = flash.radius ?? bodyRadius + 32
+    const outerR = Math.max(6, Math.round(maxR * (0.25 + 0.75 * progress)))
+    const innerR = Math.max(3, Math.round(maxR * (0.12 + 0.62 * progress)))
+    drawPixelRing(ctx, x, y, outerR, PALETTE.parryPerfect, opacity * 0.95)
+    drawPixelRing(ctx, x, y, Math.max(2, outerR - 3), '#ffffff', opacity * 0.75, true)
+    drawPixelRing(ctx, x, y, innerR, color, opacity * 0.8)
+    ctx.save()
+    ctx.globalAlpha = opacity * 0.9
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4 + progress * 0.25
+      const r0 = Math.max(4, innerR * 0.75)
+      const r1 = outerR + 3
+      drawPixelLine(
+        ctx,
+        x + Math.cos(a) * r0,
+        y + Math.sin(a) * r0,
+        x + Math.cos(a) * r1,
+        y + Math.sin(a) * r1,
+        i % 2 === 0 ? '#ffffff' : PALETTE.parryPerfect,
+        1,
+      )
+    }
+    ctx.restore()
     return
   }
 
@@ -868,6 +889,9 @@ export class ParticlePool {
       }
       case 'parry':
         this.spawnBurst(x, y - 8, 18, PALETTE.parryPerfect, '#ffffff', 1.4, 3.8, 24, 'spark')
+        break
+      case 'parryShock':
+        this.spawnBurst(x, y - 4, 16, PALETTE.parryPerfect, '#e2d6ff', 1.6, 4.0, 20, 'spark')
         break
       case 'dodge':
         this.spawnBurst(x, y - 6, 10, PALETTE.dodgeCyan, '#ffffff', 0.8, 2.2, 16, 'spark')

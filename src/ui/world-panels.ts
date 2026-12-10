@@ -37,6 +37,7 @@ function picker<T extends string>(
 export function bindWorldPanels(
   dialog: HTMLDialogElement, getWorld: () => WorldState | null,
   onCommit: () => void, onFocusChange: (open: boolean) => void,
+  onClickSound?: () => void,
 ) {
   const title = node('h2')
   title.id = 'world-dialog-title'
@@ -48,6 +49,7 @@ export function bindWorldPanels(
   let shown: WorldPanel | null = null
 
   function closePanel() {
+    onClickSound?.()
     getWorld()?.closePanel()
     sync()
   }
@@ -59,6 +61,7 @@ export function bindWorldPanels(
 
   function commit(action: () => boolean) {
     if (!action()) return
+    onClickSound?.()
     onCommit()
     sync(true)
   }
@@ -163,6 +166,13 @@ export function bindWorldPanels(
     }
     const focused = dialog.contains(document.activeElement) ? document.activeElement?.id : undefined
     dialog.dataset.panel = panel.kind
+    if (panel.kind === 'rest') dialog.dataset.tier = panel.tier
+    else delete dialog.dataset.tier
+    if (panel.kind === 'memory' || panel.kind === 'ferry') {
+      dialog.dataset.realm = world.roomId === 'R0' ? 'ferry' : 'mortal'
+    } else {
+      delete dialog.dataset.realm
+    }
     content.replaceChildren()
     if (panel.kind === 'rest') drawRest(world, panel.tier)
     if (panel.kind === 'journal') drawJournal(world)
